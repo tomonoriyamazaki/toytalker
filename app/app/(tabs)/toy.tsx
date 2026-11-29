@@ -547,8 +547,7 @@ export default function Toy() {
               return (
                 <View style={[s.msgBubble, isUser ? s.msgUser : s.msgAssistant]}>
                   {!isUser && <Text style={s.msgRole}>{charName}</Text>}
-                  <Text style={[s.msgContent, isUser && { color: "#fff" }]}>{item.backchannel ? `${item.backchannel}
-` : ""}{item.content}</Text>
+                  <Text style={[s.msgContent, isUser && { color: "#fff" }]}>{item.backchannel ? `${item.backchannel}\n` : ""}{item.content}</Text>
                   <Text style={[s.msgTime, isUser && { color: "rgba(255,255,255,0.6)" }]}>{new Date(item.timestamp).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })}</Text>
                 </View>
               );
