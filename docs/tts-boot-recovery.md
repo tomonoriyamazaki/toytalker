@@ -46,7 +46,7 @@ Get-Content .\.local\tts-service\logs\supervisor.log -Tail 20
 
 | 項目 | 値・場所 |
 |---|---|
-| Cloudflareアカウント / ゾーン | exodjp@gmail.com のアカウント、ゾーン `zakicorp.com`（無料プラン。ネームサーバーは `ariadne.ns.cloudflare.com` / `tate.ns.cloudflare.com`、2026-09-13にRoute 53から移行。登録先はお名前.com） |
+| Cloudflareアカウント / ゾーン | exodjp@gmail.com のアカウント、ゾーン `zakicorp.com`（無料プラン。ネームサーバーは `ariadne.ns.cloudflare.com` / `tate.ns.cloudflare.com`、2026-09-13にRoute 53から移行。ドメインの登録も同じアカウントの Cloudflare Registrar で、期限 2028-10-01・自動更新。2026-11-28 にお名前.com から移管） |
 | トンネル | 名前 `toytalker-tts`、ID `8bc0e7f0-7f28-409a-bb05-ea1d9c0c9d7c`（locally-managed） |
 | DNS | `tts` → `8bc0e7f0-….cfargotunnel.com` のCNAME（`cloudflared tunnel route dns` で自動作成、プロキシON）。ほかに `toytalk` → CloudFront（DNS only）とACM検証用CNAME（DNS only）をRoute 53から移した |
 | 設定ファイル | `C:\Users\exodj\.cloudflared\config.yml`（ingress: `tts.zakicorp.com` → `http://localhost:8000`、それ以外は404） |
@@ -89,7 +89,7 @@ Cloudflareの WAF カスタムルール `tts-edge-key-required`（Security → S
 
 ### 後始末（完了）
 
-Route 53の `zakicorp.com` ホストゾーンは2026-09-13にユーザーが削除した（DNSはCloudflareのみ。`zackey.xyz` のゾーンはRoute 53に残る）。ドメイン登録そのものはお名前.comのまま。
+Route 53の `zakicorp.com` ホストゾーンは2026-09-13にユーザーが削除した（DNSはCloudflareのみ）。ドメインの登録は 2026-11-28 にお名前.com から Cloudflare Registrar へ移した（2本とも）。`zackey.xyz` の Route 53 のゾーンも 2026-10-27 に削除済みで、DNS は Cloudflare。
 
 ## APIの版の切り替え（元の `api_server.py` とバッチ版 `api_server_batch.py`）
 
