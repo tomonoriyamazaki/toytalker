@@ -54,7 +54,7 @@ export const WEB_SEARCH_TOOL = {
   parameters: {
     type: "object",
     properties: {
-      say: { type: "string", description: "検索している間に相手へ声で伝える短い一言。あなたのキャラクターの口調で、毎回違う表現にする（例:「調べてみるね」「ちょっと待ってね」）。15文字以内" },
+      say: { type: "string", description: "検索している間に相手へ声で伝える短い一言で、これから調べることを伝える。あなたのキャラクターの口調（一人称・語尾・敬語）のまま、相手が話した言語で言う。毎回違う表現にする。15文字以内" },
       query: { type: "string", description: "検索クエリ" },
     },
     required: ["say", "query"],
