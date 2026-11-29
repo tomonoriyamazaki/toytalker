@@ -434,14 +434,18 @@ async function route(method, path, event, body, identity, who, trace) {
       const sessionId = event.queryStringParameters?.session_id;
       if (!sessionId) return response(400, { error: "session_id is required" });
       const pk = `owner_id#${ownerId}#device_id#${deviceId}`;
-      const result = await ddb.send(new QueryCommand({
+      // 本文の行と、相槌の行（別の区画。区画キーの後ろに #bc、role: backchannel。backend/shared/backchannel.mjs）を時刻順に混ぜる。
+      // 相槌の行は残す設定のときだけあり、セッション一覧（上の /logs/sessions）と日次の金額には出さない
+      const [result, bcResult] = await Promise.all([pk, `${pk}#bc`].map((p) => ddb.send(new QueryCommand({
         TableName: CHAT_LOGS_TABLE,
         KeyConditionExpression: "#pk = :pk AND begins_with(#sk, :sk_prefix)",
         ExpressionAttributeNames: { "#pk": "owner_id#device_id", "#sk": "session_id#timestamp" },
-        ExpressionAttributeValues: { ":pk": pk, ":sk_prefix": `session_id#${sessionId}#` },
+        ExpressionAttributeValues: { ":pk": p, ":sk_prefix": `session_id#${sessionId}#` },
         ScanIndexForward: true,
-      }));
-      return response(200, { messages: result.Items ?? [] });
+      }))));
+      const messages = [...(result.Items ?? []), ...(bcResult.Items ?? [])]
+        .sort((a, b) => String(a.timestamp ?? "").localeCompare(String(b.timestamp ?? "")));
+      return response(200, { messages });
     }
 
     // ---- GET /usage ---- 月次利用状況取得
