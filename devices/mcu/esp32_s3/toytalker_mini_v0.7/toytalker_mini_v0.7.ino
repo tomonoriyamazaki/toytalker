@@ -676,7 +676,7 @@ void printTurnEndTiming(uint32_t firstSendMs) {
 
 // ==== 相槌（Backchannel）状態 ====
 bool backchannelEnabled = true;
-const int BACKCHANNEL_TRIGGER_CHARS = 7;
+const int BACKCHANNEL_TRIGGER_CHARS = 10;
 
 int utf8Len(const String& s) {
   int count = 0;
@@ -2169,7 +2169,7 @@ void clearBackchannelCache() {
 
 // ==== 相槌の取得（0.7.49: 接続を先に張る）====
 // 相槌の接続は本文と同じ作り（LambdaLink.h）で、この発話の最初の文字が来た時に張り始める（ロードマップ52。TLS の約0.35秒を
-// 相槌を取りに行く前に済ませる）。7文字に届いたら同じタスクが要求を送り、応答を読んで backchannelPcm に置く。
+// 相槌を取りに行く前に済ませる）。10文字に届いたら同じタスクが要求を送り、応答を読んで backchannelPcm に置く。
 // 持ち主: 張って待っている間は loop() の backchannelPreconnect が指す。「送る」「やめる」を渡した後は loop() は触らず、
 // タスクが接続ごと片付ける（本文の接続と違い、応答を読み終えるまでタスクが持つ）。
 static BackchannelLink* backchannelPreconnect = nullptr;  // 張って待っている接続。loop() だけが触る
@@ -2386,7 +2386,7 @@ void startBackchannelPreconnect() {
   Serial.printf("[LATENCY] bc_preconnect started=%d\n", backchannelPreconnect != nullptr);
 }
 
-// 先に張った接続を使わないと決まった時に呼ぶ（7文字に届かず送った・聞き取りのやり直し・休み）
+// 先に張った接続を使わないと決まった時に呼ぶ（10文字に届かず送った・聞き取りのやり直し・休み）
 void abortBackchannelPreconnect(const char* why) {
   if (!backchannelPreconnect) return;
   BackchannelLink* link = backchannelPreconnect;
@@ -2516,7 +2516,7 @@ bool playBackchannelIfReady() {
 }
 
 // ---- 短い音（0.7.52〜。0.7.59 から効果音だけ）----
-// 相槌を取りに行かなかった発話（7文字に届かなかった時など）で、送ると決めた時に本体の短い音（QuickAck.h）をすぐ鳴らす。
+// 相槌を取りに行かなかった発話（10文字に届かなかった時など）で、送ると決めた時に本体の短い音（QuickAck.h）をすぐ鳴らす。
 // 相槌と同じくリングに入れ、本文は後ろに並ぶ。同じ音を続けない（一巡するまで出さない）
 bool playQuickAck() {
   if (!playRing || quickack::COUNT == 0) return false;
@@ -2759,7 +2759,7 @@ void sendToLambdaAndPlay(const String& text) {
   sttWanted = false;  // 返答の間は見張らない（戻るときに startSTTRecording が立てる）
   logMemoryCheckpoint("before_playback");
 
-  abortBackchannelPreconnect("sent before trigger");  // 7文字に届かないまま送る。張った接続は使わない
+  abortBackchannelPreconnect("sent before trigger");  // 10文字に届かないまま送る。張った接続は使わない
   // 相槌の取得が途中でも待たない（0.7.51）。届いたら鳴らす（pollLateBackchannel）
   lateBackchannelOpen = false;
   Serial.printf("⏱️ [%lums] BC not waited (fetching=%d ready=%d)\n", millis() - t0,
@@ -3205,7 +3205,7 @@ void webSocketEvent(WStype_t type, uint8_t *payload, size_t length) {
           if (!foundEndToken && fullText != partialText) lastTextChangeMs = millis();
           if (partialText.length() == 0 && isRecording) {
             ledBlip();  // この発話の最初の文字
-            startBackchannelPreconnect();  // 相槌の接続を先に張る（7文字に届いたら、これで取りに行く）
+            startBackchannelPreconnect();  // 相槌の接続を先に張る（10文字に届いたら、これで取りに行く）
           }
           partialText = fullText;
           lastPartialMs = millis();

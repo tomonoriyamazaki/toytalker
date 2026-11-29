@@ -112,7 +112,7 @@ const STREAM_URL = `${API_BASE_URL}/chat-app`;
 
 /* 相槌Lambda（固定ドメイン経由の経路） */
 const BACKCHANNEL_PATH = "/backchannel-app";
-const BACKCHANNEL_TRIGGER_CHARS = 7;
+const BACKCHANNEL_TRIGGER_CHARS = 10;
 
 /* === ユーティリティ === */
 function base64ToArrayBuffer(b64: string): ArrayBuffer {
