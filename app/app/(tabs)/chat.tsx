@@ -1022,6 +1022,7 @@ export default function Chat() {
                     // 相槌の原価を誰のどの機器に付けるか（本文と同じ値。ログイン中はサーバーがトークンから持ち主を決める）
                     owner_id: ownerId,
                     device_id: "app",
+                    session_id: sessionIdRef.current,  // 相槌の文章を残す設定のとき、どの会話の相槌かを行に残す
                     app_version: APP_VERSION,
                     history: historyRef.current.slice(-6).map(t => ({ role: t.role, content: t.text })),
                     past_backchannels: pastBackchannelsRef.current.slice(-10),

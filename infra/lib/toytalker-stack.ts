@@ -311,7 +311,7 @@ export const FUNCTIONS: readonly FunctionSpec[] = [
     memorySize: 1024,
     timeoutSeconds: 20,
     format: "esm",
-    env: [...TTS_ENV, ...AUTH_ENV, ...WALLET_ENV],
+    env: [...TTS_ENV, ...AUTH_ENV, ...WALLET_ENV, ...CHAT_LOG_ENV],
     secrets: [...TTS_SECRETS, "ANTHROPIC_API_KEY"],
     url: { invokeMode: "RESPONSE_STREAM", cors: CORS_GET_ONLY, route: "/backchannel-app" },
     warm: true,
@@ -321,7 +321,8 @@ export const FUNCTIONS: readonly FunctionSpec[] = [
     readWriteTables: [],
     // 相槌の原価を usage に足し、台帳に書いて残高から引く（backend/shared/backchannel.mjs）。始める前に残高を読む（残高0なら返さない）
     updateTables: ["wallets", "usage"],
-    appendTables: ["wallet-ledger"],
+    // chat-logs は相槌の文章の行（残す設定のときだけ書く。PutItem だけ）
+    appendTables: ["wallet-ledger", "chat-logs"],
   },
   {
     key: "backchannel-mcu",
@@ -331,7 +332,7 @@ export const FUNCTIONS: readonly FunctionSpec[] = [
     timeoutSeconds: 20,
     format: "esm",
     requireShim: true,
-    env: [...TTS_ENV, ...ESP32_AUTH_ENV, ...WALLET_ENV],
+    env: [...TTS_ENV, ...ESP32_AUTH_ENV, ...WALLET_ENV, ...CHAT_LOG_ENV],
     secrets: [...TTS_SECRETS, "ANTHROPIC_API_KEY"],
     url: { invokeMode: "BUFFERED", route: "/backchannel-mcu" },
     warm: true,
@@ -340,7 +341,8 @@ export const FUNCTIONS: readonly FunctionSpec[] = [
     readWriteTables: [],
     // 相槌の原価を usage に足し、台帳に書いて残高から引く（backend/shared/backchannel.mjs）。始める前に残高を読む（残高0なら返さない）
     updateTables: ["wallets", "usage"],
-    appendTables: ["wallet-ledger"],
+    // chat-logs は相槌の文章の行（残す設定のときだけ書く。PutItem だけ）
+    appendTables: ["wallet-ledger", "chat-logs"],
   },
   {
     key: "stt-token",

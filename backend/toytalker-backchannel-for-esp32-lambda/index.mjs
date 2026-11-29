@@ -12,6 +12,7 @@ import { checkBalance, NO_BALANCE } from "../shared/wallet.mjs";
 import { resolveCharacter, runBackchannel } from "../shared/backchannel.mjs";
 import { trimSilence } from "../shared/tts-pcm.mjs";
 import { prewarmSpareInstance } from "../shared/warm.mjs";
+import { chatLogEnabled } from "../shared/chat-log.mjs";
 
 // ---- fetchのkeep-alive延長（デフォルト4秒→60秒） ----
 // 会話の間が空くとLLM/TTSへのTLS接続が閉じられ、次の相槌でハンドシェイクからやり直しになる
@@ -104,6 +105,8 @@ export const handler = async (event, context) => {
     const { text, pcm: rawPcm } = await runBackchannel({
       trace, client: "esp", partialText, history, pastBackchannels, charConfig, characterId, ttsOptions: TTS_OPTIONS,
       ownerId, deviceId,
+      // 文章を残すか（本文と同じスイッチ。環境の既定を、機器の行の chat_log が上書きする）
+      chatLog: chatLogEnabled(deviceRow), sessionId: typeof body.session_id === "string" && body.session_id ? body.session_id : null,
     });
     const pcmBuffer = trimSilence(rawPcm);
     trace.set({ pcm_bytes: pcmBuffer.length, trim_ms: Math.round((rawPcm.length - pcmBuffer.length) / 48) });

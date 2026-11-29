@@ -82,7 +82,7 @@ export interface StageConfig {
    */
   readonly deviceKeyEnroll: boolean;
   /**
-   * 会話の文章（発話・返答）を chat-logs に残すか（backend/shared/chat-log.mjs）。環境変数 CHAT_LOG_SAVE で会話の Lambda へ渡す。
+   * 会話の文章（発話・返答・相槌）を chat-logs に残すか（backend/shared/chat-log.mjs）。環境変数 CHAT_LOG_SAVE で会話と相槌の Lambda へ渡す。
    * 既定は残さない（2026-11-15決定。子どもの会話を運営側に溜めない）。RnD だけ不具合の調査用に残す。
    * 行ごとの上書き: devices（ESP32）/ users（アプリ）の行の chat_log（true / false）がこの既定より優先する。デプロイ無しで効く。
    * 残さない環境でも原価は台帳に書く。アプリの会話履歴画面は空になる

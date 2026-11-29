@@ -2408,6 +2408,7 @@ void startBackchannelFetch(const String& partial) {
   Serial.printf("[BC] Free heap before: %d\n", ESP.getFreeHeap());
 
   String payload = "{\"partial_text\":\"" + partial + "\",\"fw\":\"" TOYTALKER_FW_VERSION "\"";
+  payload += ",\"session_id\":\"" + sessionId + "\"";  // 相槌の文章を残す設定のとき、どの会話の相槌かを行に残す（0.7.63）
   if (deviceMacAddress.length() > 0) {
     payload += ",\"device_id\":\"" + deviceMacAddress + "\"";
   }

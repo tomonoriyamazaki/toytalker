@@ -10,6 +10,7 @@ import { checkBalance, NO_BALANCE } from "../shared/wallet.mjs";
 import { resolveCharacter, runBackchannel } from "../shared/backchannel.mjs";
 import { pcmToWav } from "../shared/tts-pcm.mjs";
 import { prewarmSpareInstance } from "../shared/warm.mjs";
+import { chatLogEnabled } from "../shared/chat-log.mjs";
 
 // TTS の頼み方のうち App 用だけの値（backend/shared/tts-pcm.mjs の options）。Google は素の速さ・高さ、Gemini は「読み上げて」の指示文つき。
 // Gemini は空の音声を返すことがあるのでやり直すが、相槌は遅れると意味が無いので1回だけ
@@ -73,6 +74,8 @@ export const handler = async (event, context) => {
     const { text, pcm } = await runBackchannel({
       trace, client: "app", partialText, history, pastBackchannels, charConfig, characterId, ttsOptions: TTS_OPTIONS,
       ownerId: who.ownerId, deviceId: typeof body.device_id === "string" && body.device_id ? body.device_id : "app",
+      // 文章を残すか（本文と同じスイッチ。環境の既定を、users の行の chat_log が上書きする）
+      chatLog: chatLogEnabled(who.user), sessionId: typeof body.session_id === "string" && body.session_id ? body.session_id : null,
     });
     const audioBase64 = pcmToWav(pcm).toString("base64");
     trace.set({ audio_bytes: pcm.length + 44 });

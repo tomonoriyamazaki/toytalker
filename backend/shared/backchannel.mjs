@@ -1,10 +1,11 @@
 // 相槌の本体（App 用・ESP32 用の相槌 Lambda が同じものを使う。ロードマップ50 の相槌ぶん）。
 //
-//   聞こえた断片 → LLM で一言 → TTS（失敗したら即ずんだもん）→ 原価を usage と台帳に記録
+//   聞こえた断片 → LLM で一言 → TTS（失敗したら即ずんだもん）→ 原価を usage と台帳に記録（＋残す設定なら文章を chat-logs に）
 //
 // 各 Lambda の index.mjs に残るのは、要求の読み方・本人確認（App は Cognito のトークン、ESP32 は登録済み機器の門とデバイス鍵）・
 // 残高の確認・出力の形（App は WAV の base64 を JSON で、ESP32 は PCM をそのまま）だけ。
 // ログ（trace）には聞こえた断片も相槌の文章も書かない（backend/shared/trace.mjs）。
+// 文章を残すのは chat-logs だけで、本文と同じスイッチに従う（backend/shared/chat-log.mjs の chatLogEnabled。既定は残さない）。
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb";
 import { secret } from "./secrets.mjs";
@@ -17,6 +18,7 @@ import { normalizeModelKey } from "./tts-vendors.mjs";
 import { synthesizePcmBuffer } from "./tts-pcm.mjs";
 import { loadPricingCache, getExchangeRate, calcCostJpy, calcTtsCost, addUsage } from "./cost.mjs";
 import { recordConsume } from "./wallet.mjs";
+import { saveChatLog } from "./chat-log.mjs";
 
 const ddb = DynamoDBDocumentClient.from(new DynamoDBClient(dataClientConfig));
 const CHARACTERS_TABLE = tableName("characters");
@@ -134,9 +136,8 @@ async function generateBackchannel(partialText, personalityPrompt, history = [],
  * 作った時点でかかるので、端末が鳴らさなかった相槌も記録する。失敗しても投げない。
  * @returns {Promise<{ costJpy: number, saved: boolean }|null>} 単価行が無くて計算できなければ null
  */
-async function charge({ ownerId, deviceId, client, characterId, llm, tts, pricing }) {
+async function charge({ ownerId, deviceId, client, characterId, llm, tts, pricing, timestamp }) {
   await pricing;
-  const timestamp = new Date().toISOString();
   const date = jstDate(timestamp);  // usage の日付は日本時間（為替の月は UTC。本文と同じ）
   const usdJpyRate = await getExchangeRate(timestamp.slice(0, 7));
 
@@ -181,9 +182,11 @@ async function charge({ ownerId, deviceId, client, characterId, llm, tts, pricin
  * @param {object} [p.ttsOptions]      tts-pcm.mjs の options（Google の速さ・高さ、Gemini のやり直し回数と指示文）
  * @param {string|null} p.ownerId      持ち主。分からなければ原価は記録しない（RnD でトークン無しのアプリ、未登録の本体）
  * @param {string|null} p.deviceId     機器。App は "app"
+ * @param {boolean} [p.chatLog]        聞こえた断片と相槌の文章を chat-logs に残すか（呼ぶ側が chatLogEnabled で決める。本文と同じスイッチ）
+ * @param {string|null} [p.sessionId]  会話の session_id（端末が送っていれば。chat-logs の行に残す）
  * @returns {Promise<{ text: string, pcm: Buffer }>} pcm は 24kHz・モノラル・16bit
  */
-export async function runBackchannel({ trace, client, partialText, history, pastBackchannels, charConfig, characterId, ttsOptions, ownerId, deviceId }) {
+export async function runBackchannel({ trace, client, partialText, history, pastBackchannels, charConfig, characterId, ttsOptions, ownerId, deviceId, chatLog = false, sessionId = null }) {
   const { ttsVendor, ttsModel, voice, personalityPrompt } = voiceFor(charConfig);
   trace.set({ tts: ttsVendor, voice: voice ?? "default", has_personality: !!personalityPrompt });
   trace.mark("config");
@@ -210,9 +213,27 @@ export async function runBackchannel({ trace, client, partialText, history, past
   }
   trace.mark("tts_done");
 
+  // 文章の記録（残す設定のときだけ）。原価の書き込みと並べて待つので、応答が遅くなるのは多くても書き込み1つぶん。
+  // 本文の行とは別の区画に置く（区画キーの後ろに #bc。usage の相槌の行と同じ印）。同じ区画に置くと、アプリの会話履歴と
+  // セッション一覧（デバイス設定 Lambda の /logs/*）に相槌が混ざる。鳴らさずに捨てた相槌も残る
+  const timestamp = new Date().toISOString();
+  const logged = Boolean(chatLog && ownerId && deviceId);
+  trace.set({ chat_log: logged });
+  const logSaved = logged ? saveChatLog({
+    "owner_id#device_id":   `owner_id#${ownerId}#device_id#${deviceId}#bc`,
+    "session_id#timestamp": `session_id#${sessionId ?? "-"}#timestamp#${timestamp}`,
+    owner_id: ownerId, device_id: deviceId, source: client,
+    role: "backchannel", content: llm.text, heard: partialText,
+    content_type: "text", timestamp, session_id: sessionId ?? null,
+    llm_provider: "google", llm_model: BACKCHANNEL_LLM_MODEL,
+    tts_provider: usedVendor,
+    character_id: characterId ?? "default",
+    voice_id: voice ?? null,
+  }) : null;
+
   if (billable) {
     const charged = await charge({
-      ownerId, deviceId, client, characterId, llm, pricing,
+      ownerId, deviceId, client, characterId, llm, pricing, timestamp,
       tts: { vendor: ttsVendor, usedVendor, usedModel, chars: llm.text.length, utf8Bytes: Buffer.byteLength(llm.text, "utf8"), pcmBytes: out.pcm.length, audioTokens: out.audioTokens },
     }).catch((e) => { trace.error("charge", e); return null; });
     trace.mark("usage_saved");
@@ -221,6 +242,7 @@ export async function runBackchannel({ trace, client, partialText, history, past
   } else {
     trace.set({ charged: false });
   }
+  await logSaved;  // saveChatLog は投げない
 
   return { text: llm.text, pcm: out.pcm };
 }
