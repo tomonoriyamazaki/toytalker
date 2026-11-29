@@ -501,6 +501,14 @@ void serviceSoniox(const char* stage) {
       return;
     }
   }
+  // 再生中に先に張った接続は、音を送らないまま 20 秒たつと Soniox に切られる（408 request_timeout。長い返答で起き、
+  // 返答の後に張り直す 1.4〜1.8 秒は聞き取れなかった）。音を送っていない間は 5 秒ごとに keepalive を送って保つ（0.7.58）
+  static uint32_t sonioxKeepaliveMs = 0;
+  if (sonioxPlaybackPhase && ws.isConnected() && millis() - sonioxKeepaliveMs >= 5000) {
+    sonioxKeepaliveMs = millis();
+    const bool sent = ws.sendTXT("{\"type\":\"keepalive\"}");
+    Serial.printf("[SONIOX] keepalive sent=%d\n", sent);
+  }
   const uint32_t started = millis();
   const bool connectedBefore = ws.isConnected();
   ws.loop();
@@ -1165,6 +1173,18 @@ void setLEDMode(LEDMode mode) {
   }
 }
 
+// JSON の文字列の終わり（閉じる " の位置）を探す。\\" のようなエスケープは飛ばす。無ければ -1。
+// 次の " まで、で切ると、引用符を含む文字（英語の返答など）が \ で終わり、履歴に入れた次の要求が JSON として壊れる（0.7.55）
+int jsonStringEnd(const String& s, int from) {
+  const int n = s.length();
+  for (int i = from; i < n; i++) {
+    const char c = s[i];
+    if (c == '\\') { i++; continue; }
+    if (c == '"') return i;
+  }
+  return -1;
+}
+
 // ==== 会話履歴に追加 ====
 void addToHistory(const String& role, const String& content) {
   if (historyCount >= MAX_HISTORY * 2) {
@@ -1678,7 +1698,7 @@ bool processMetadata(WiFiClientSecure& client, uint32_t length) {
     int p = json.indexOf("\"text\":\"");
     if (p >= 0) {
       p += 8;
-      int e = json.indexOf("\"", p);
+      int e = jsonStringEnd(json, p);
       if (e >= 0) {
         String segmentText = json.substring(p, e);
         responseText += segmentText;
@@ -2495,9 +2515,9 @@ bool playBackchannelIfReady() {
   return true;
 }
 
-// ---- 合いの手（0.7.52、試し）----
-// 相槌を取りに行かなかった発話（7文字に届かなかった時など）で、送ると決めた時に本体の短い声（QuickAck.h）をすぐ鳴らす。
-// 相槌と同じくリングに入れ、本文は後ろに並ぶ。同じ声を続けない（一巡するまで出さない）
+// ---- 短い音（0.7.52〜。0.7.59 から効果音だけ）----
+// 相槌を取りに行かなかった発話（7文字に届かなかった時など）で、送ると決めた時に本体の短い音（QuickAck.h）をすぐ鳴らす。
+// 相槌と同じくリングに入れ、本文は後ろに並ぶ。同じ音を続けない（一巡するまで出さない）
 bool playQuickAck() {
   if (!playRing || quickack::COUNT == 0) return false;
   static voicekey::Shuffle order;
@@ -3150,7 +3170,7 @@ void webSocketEvent(WStype_t type, uint8_t *payload, size_t length) {
           int textPos = msg.indexOf("\"text\":\"", searchPos);
           if (textPos < 0) break;
           textPos += 8;
-          int textEnd = msg.indexOf("\"", textPos);
+          int textEnd = jsonStringEnd(msg, textPos);
           if (textEnd < 0) break;
           String token = msg.substring(textPos, textEnd);
 
