@@ -26,6 +26,10 @@ struct TurnReport {
   uint32_t headersMs = 0;    // t0 → 応答ヘッダーを読み終えた
   uint32_t firstAudioMs = 0; // t0 → 返答の最初の音声バイト（相槌は含まない）
   uint32_t playStartMs = 0;  // t0 → 返答の音声を最初に I2S へ渡した（溜め 0.34 秒の後。0.7.45 は 0.1 秒、0.7.46 は 0.2 秒。スピーカーの発声はこの数十ms後）
+  // 話し終わりから音が鳴るまで（2026-11-29）。話し終わり → 音 は said_ms + 各音の時刻。最初の音は 0 でない一番小さい値
+  uint32_t saidMs = 0;       // 話し終わり（マイクのブロックRMS がこの発話の山の半分以上だった最後の時）→ t0
+  uint32_t ackPlayMs = 0;    // t0 → 本体の短い音（QuickAck.h）を最初に I2S へ渡した。鳴らしていなければ 0
+  uint32_t bcPlayMs = 0;     // t0 → 相槌を最初に I2S へ渡した。鳴らしていなければ 0（返答は play_start_ms）
   uint32_t recvEndMs = 0;    // t0 → 受信の終わり（最後まで、または割り込み・失敗で止めた）
   uint32_t playEndMs = 0;    // t0 → アンプを切った
   uint32_t bargeMs = 0;      // t0 → 割り込みの判定（声: AEC の発火、ボタン: 押した時刻）。割り込みが無ければ 0
@@ -62,19 +66,21 @@ inline String turnReportJsonNumber(double v, int digits) {
 
 // "prev":{…}（先頭のカンマは呼び出し側）
 inline String turnReportJson(const TurnReport& r) {
-  char buf[768];
+  char buf[896];
   int n = snprintf(buf, sizeof(buf),
     "\"prev\":{\"turn\":%lu,\"stop\":\"%s\",\"pre_ms\":%lu,\"tls_ms\":%lu,\"tls_ok\":%d,\"send_ms\":%lu,"
     "\"headers_ms\":%lu,\"first_audio_ms\":%lu,\"play_start_ms\":%lu,\"recv_end_ms\":%lu,\"play_end_ms\":%lu,"
     "\"barge_ms\":%lu,\"audio_ms\":%lu,\"unplayed_ms\":%lu,\"underruns\":%lu,\"under_first_ms\":%lu,\"under_stall_ms\":%lu,\"under_max_ms\":%lu,\"segments\":%lu,\"bc\":%d,"
-    "\"rssi_avg\":%d,\"rssi_min\":%d,\"ws_max_block_ms\":%lu",
+    "\"rssi_avg\":%d,\"rssi_min\":%d,\"ws_max_block_ms\":%lu,"
+    "\"said_ms\":%lu,\"ack_play_ms\":%lu,\"bc_play_ms\":%lu",
     (unsigned long)r.turn, r.stop, (unsigned long)r.preMs, (unsigned long)r.tlsMs, r.tlsOk ? 1 : 0,
     (unsigned long)r.sendMs, (unsigned long)r.headersMs, (unsigned long)r.firstAudioMs,
     (unsigned long)r.playStartMs, (unsigned long)r.recvEndMs, (unsigned long)r.playEndMs,
     (unsigned long)r.bargeMs, (unsigned long)r.audioMs, (unsigned long)r.unplayedMs,
     (unsigned long)r.underruns, (unsigned long)r.underFirstMs, (unsigned long)r.underStallMs, (unsigned long)r.underMaxMs,
     (unsigned long)r.segments, r.bc ? 1 : 0, r.rssiAvg, r.rssiMin,
-    (unsigned long)r.wsMaxBlockMs);
+    (unsigned long)r.wsMaxBlockMs,
+    (unsigned long)r.saidMs, (unsigned long)r.ackPlayMs, (unsigned long)r.bcPlayMs);
   String out(buf);
   if (n < 0 || n >= (int)sizeof(buf)) out = "\"prev\":{\"turn\":" + String(r.turn);  // 起きない想定。壊れた JSON は送らない
   const auto& a = r.aec;

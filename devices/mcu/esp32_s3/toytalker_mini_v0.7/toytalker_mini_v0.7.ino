@@ -298,8 +298,15 @@ struct SttGraceState {
   uint32_t resumes = 0;
   uint32_t speechPeakRms = 0;     // 録音開始から最初の <end> までのブロックRMS最大（しきい値の目安）
   uint32_t gracePeakRms = 0;      // 猶予中のブロックRMS最大
+  // 話し終わりの時刻（said_ms の起点）。猶予のしきい値（STT_GRACE_SPEECH_RMS）は発話の山より高いことが多いので使わず、
+  // この発話の山の半分以上のブロックを「声」と数える（マイクの倍率や声の大きさが違っても同じ決まりで測れる）
+  uint64_t voicePeakSq = 0;       // ブロックの二乗平均の最大（RMS の二乗）
+  uint64_t voiceFloorSq = UINT64_MAX; // 同じく最小（周りの音の目安。[SAID] の行で山と比べる）
+  unsigned long lastVoiceMs = 0;  // 山の半分以上のブロックを最後に拾った時刻（0 = まだ1ブロックも読んでいない）
 };
 static SttGraceState sttGrace;
+// 送ると決めた発話の「話し終わり」（sttGrace.lastVoiceMs）。finishUtterance が入れ、sendToLambdaAndPlay が said_ms にして消す
+static unsigned long utteranceVoiceEndMs = 0;
 // 本体側の計測（TurnReport.h）。聞き取りの途中の値。finishUtterance で sttReport へ写して次の要求に添える
 static SttReport sttProgress, sttReport;
 static uint32_t sttRecordStartMs = 0;    // 録音開始（startSTTRecording）
@@ -349,6 +356,7 @@ bool ttsGapPending = false;
 static std::atomic<uint32_t> ttsTurnStartMs{0};
 static std::atomic<bool> ttsFirstWriteLogged{false};
 static std::atomic<uint32_t> ttsFirstWriteAtMs{0};  // 返答の音声を最初に I2S へ渡した時刻（再生タスクが書く）
+static std::atomic<uint32_t> leadFirstWriteAtMs{0}; // 返答の前の音（相槌・本体の短い音）を最初に I2S へ渡した時刻（再生タスクが書く。0 = 鳴らしていない）
 static uint32_t ttsPcmBytes = 0, ttsSegments = 0;   // loopのみ。このターンに受けた返答の音声バイト数・区切り数
 static bool ttsFirstPcmLogged = false;  // loopのみ
 static uint32_t ttsRingWaitMs = 0;      // producerのみ
@@ -1970,6 +1978,7 @@ void playbackTask(void* param) {
         logFirstTtsWrite();  // 返答の鳴り始め（相槌は数えない）
       } else if (!playBcFirstWriteLogged) {
         playBcFirstWriteLogged = true;
+        leadFirstWriteAtMs.store(millis());
         Serial.printf("[LATENCY] bc_first_i2s_ms=%lu (copy completion, not acoustic start)\n",
                       (unsigned long)(millis() - ttsTurnStartMs.load()));
       }
@@ -1993,6 +2002,7 @@ void playerStart() {
   playerPrebuffering = true;
   playBcBoundaryPending = false;
   playBcFirstWriteLogged = false;
+  leadFirstWriteAtMs.store(0);
   statUnderrunPending = false;  // 前セッション(相槌等)の終端レースを持ち越さない
   playerActive = true;
 }
@@ -2691,6 +2701,9 @@ void finishTurnReport(const char* stop, uint32_t t0) {
   turnReport.playEndMs = millis() - t0;
   const uint32_t firstWrite = ttsFirstWriteAtMs.load();
   if (firstWrite) turnReport.playStartMs = firstWrite - t0;
+  // 返答の前の音。1ターンに鳴るのは相槌か本体の短い音のどちらか（sendToLambdaAndPlay の quickAckPlanned）
+  const uint32_t leadWrite = leadFirstWriteAtMs.load();
+  if (leadWrite) (backchannelFired ? turnReport.bcPlayMs : turnReport.ackPlayMs) = leadWrite - t0;
   turnReport.audioMs = ttsPcmBytes / (SAMPLE_RATE_TTS * 2 / 1000);
   turnReport.underruns = statUnderruns;
   const uint32_t underFirst = statUnderrunFirstAtMs;
@@ -2743,6 +2756,8 @@ void sendToLambdaAndPlay(const String& text) {
   // 前のターンの記録はこの要求に添える（下の payload）。このターンの記録を新しく始める
   const TurnReport prevReport = lastTurnReport;
   turnReport = TurnReport{};
+  if (utteranceVoiceEndMs) turnReport.saidMs = t0 - utteranceVoiceEndMs;
+  utteranceVoiceEndMs = 0;
   Serial.println("🚀 Sending to Lambda: " + text);
   Serial.printf("💾 Free heap: %d bytes\n", ESP.getFreeHeap());
   responseText = "";
@@ -4093,6 +4108,15 @@ void loop() {
           }
         }
       }
+      // 話し終わりの時刻（said_ms の起点）。猶予の判定とは別に、声を拾った最後のブロックを覚える
+      if (samples > 0 && !sttInputFirstBlock) {
+        const uint64_t meanSq = (uint64_t)squares / samples;
+        // 文字がまだ無く、声も 3 秒拾っていなければ待ち受け中。その間の物音を発話の山にしない
+        if (partialText.length() == 0 && sttGrace.lastVoiceMs && millis() - sttGrace.lastVoiceMs > 3000) sttGrace.voicePeakSq = 0;
+        if (meanSq > sttGrace.voicePeakSq) sttGrace.voicePeakSq = meanSq;
+        if (meanSq < sttGrace.voiceFloorSq) sttGrace.voiceFloorSq = meanSq;
+        if (meanSq * 4 >= sttGrace.voicePeakSq) sttGrace.lastVoiceMs = millis();  // RMS が山の半分以上
+      }
       if (samples > 0) rawSample = (uint32_t)raw[0];
       bool ok = ws.sendBIN((uint8_t*)pcm, samples * sizeof(int16_t));
       if (ok) {
@@ -4167,6 +4191,11 @@ void loop() {
 void finishUtterance(const char* why) {
   const SttGraceState g = sttGrace;
   sttGrace = SttGraceState{};
+  utteranceVoiceEndMs = g.lastVoiceMs;
+  // 山が周りの音に近い（peak と floor の差が小さい）ターンは、said_ms を当てにしない
+  Serial.printf("[SAID] voice_end_to_send_ms=%ld peak_rms=%lu floor_rms=%lu\n",
+                g.lastVoiceMs ? (long)(millis() - g.lastVoiceMs) : -1L, (unsigned long)sqrt((double)g.voicePeakSq),
+                g.voiceFloorSq == UINT64_MAX ? 0UL : (unsigned long)sqrt((double)g.voiceFloorSq));
   // この発話の聞き取りを次の要求に添える（TurnReport.h の SttReport）
   sttReport = sttProgress;
   sttReport.valid = true;
