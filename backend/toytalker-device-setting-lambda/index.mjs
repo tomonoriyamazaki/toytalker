@@ -445,6 +445,14 @@ async function route(method, path, event, body, identity, who, trace) {
       }))));
       const messages = [...(result.Items ?? []), ...(bcResult.Items ?? [])]
         .sort((a, b) => String(a.timestamp ?? "").localeCompare(String(b.timestamp ?? "")));
+      // 相槌は話している途中に取りに行くので、相槌の行の時刻が、その発話の行の時刻より早いことがある。
+      // 相槌のすぐ後ろ（10秒以内）に発話の行があれば、その発話に対する相槌なので後ろへ回す
+      for (let i = 0; i + 1 < messages.length; i++) {
+        const a = messages[i], b = messages[i + 1];
+        if (a.role === "backchannel" && b.role === "user" && Date.parse(b.timestamp) - Date.parse(a.timestamp) < 10000) {
+          messages[i] = b; messages[i + 1] = a; i++;
+        }
+      }
       return response(200, { messages });
     }
 
