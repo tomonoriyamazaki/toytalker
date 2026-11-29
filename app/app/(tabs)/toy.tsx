@@ -74,7 +74,30 @@ type LogMessage = {
   role: string;
   content: string;
   timestamp: string;
+  character_id?: string;
+  backchannel?: string;  // この返答の前に鳴った相槌（画面で返答の吹き出しへまとめたもの）
 };
+
+// 相槌の行（role: backchannel。残す設定のときだけ届く）を、続く返答の吹き出しへまとめる。
+// 返答が続かなかった相槌（割り込みなど）は、単独の吹き出しで残す
+function foldBackchannels(messages: LogMessage[]): LogMessage[] {
+  const out: LogMessage[] = [];
+  let pending: LogMessage | null = null;
+  for (const m of messages) {
+    if (m.role === "backchannel") {
+      if (pending) out.push({ ...pending, role: "assistant" });
+      pending = m;
+    } else if (m.role === "assistant") {
+      out.push(pending ? { ...m, backchannel: pending.content } : m);
+      pending = null;
+    } else {
+      if (pending) { out.push({ ...pending, role: "assistant" }); pending = null; }
+      out.push(m);
+    }
+  }
+  if (pending) out.push({ ...pending, role: "assistant" });
+  return out;
+}
 
 // 描画で例外が出てもアプリを終了させず、この画面だけ「表示できませんでした」にする（components/ScreenError.tsx）
 export { ErrorBoundary } from "../../components/ScreenError";
@@ -514,17 +537,17 @@ export default function Toy() {
           </View>
         ) : (
           <FlatList
-            data={logMessages}
+            data={foldBackchannels(logMessages)}
             keyExtractor={(_, i) => String(i)}
             contentContainerStyle={{ padding: 16, gap: 8 }}
             renderItem={({ item }) => {
               const isUser = item.role === "user";
-              // 相槌の行（残す設定のときだけ届く）。本文の返答と見分けられるよう、薄い色の小さい吹き出しにする
-              const isBc = item.role === "backchannel";
+              // 返答の吹き出しには、その返答をしたキャラクターの名前を出す（消したキャラクターや既定は「AI」）
+              const charName = characters.find((c) => c.character_id === item.character_id)?.name ?? "AI";
               return (
-                <View style={[s.msgBubble, isUser ? s.msgUser : s.msgAssistant, isBc && s.msgBackchannel]}>
-                  <Text style={[s.msgRole, isUser && { color: "rgba(255,255,255,0.7)" }]}>{isUser ? "こども" : isBc ? "AI（相槌）" : "AI"}</Text>
-                  <Text style={[s.msgContent, isUser && { color: "#fff" }]}>{item.content}</Text>
+                <View style={[s.msgBubble, isUser ? s.msgUser : s.msgAssistant]}>
+                  {!isUser && <Text style={s.msgRole}>{charName}</Text>}
+                  <Text style={[s.msgContent, isUser && { color: "#fff" }]}>{item.backchannel ? `${item.backchannel}　` : ""}{item.content}</Text>
                   <Text style={[s.msgTime, isUser && { color: "rgba(255,255,255,0.6)" }]}>{new Date(item.timestamp).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })}</Text>
                 </View>
               );
@@ -1050,7 +1073,6 @@ const s = StyleSheet.create({
   msgBubble:             { padding: 12, borderRadius: 12, maxWidth: "85%" },
   msgUser:               { backgroundColor: "#007AFF", alignSelf: "flex-end" },
   msgAssistant:          { backgroundColor: "#fff", borderWidth: 1, borderColor: "#e0e0e0", alignSelf: "flex-start" },
-  msgBackchannel:        { backgroundColor: "#f4f4f4", borderStyle: "dashed", paddingVertical: 6 },
   msgRole:               { fontSize: 11, color: "#888", marginBottom: 4 },
   msgContent:            { fontSize: 14, color: "#333" },
   msgTime:               { fontSize: 10, color: "#aaa", marginTop: 4, textAlign: "right" },
