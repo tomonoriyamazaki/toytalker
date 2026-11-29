@@ -355,6 +355,7 @@ export default function Chat() {
       const messages: any[] = data.messages ?? [];
       const newLog: string[] = [];
       const newHistory: Turn[] = [];
+      const newBackchannels: string[] = [];
       let lastCharacterId: string | null = null;
       for (const m of messages) {
         if (m.role === "user") {
@@ -364,8 +365,14 @@ export default function Chat() {
           newLog.push(m.content);
           newHistory.push({ role: "assistant", text: m.content, ts: new Date(m.timestamp).getTime() });
           if (m.character_id) lastCharacterId = m.character_id;
+        } else if (m.role === "backchannel") {
+          // 相槌（残す設定のときだけ届く。発話の後ろ・返答の前に並んで届く）。画面には会話中と同じく返答の前に出す。
+          // LLM へ渡す会話の履歴には入れず、「過去に使った相槌」にだけ足す
+          newLog.push(m.content);
+          newBackchannels.push(m.content);
         }
       }
+      pastBackchannelsRef.current = newBackchannels;
       setLog(newLog);
       historyRef.current = newHistory;
       setSessionId(sid);
