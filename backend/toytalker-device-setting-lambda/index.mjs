@@ -777,14 +777,51 @@ async function route(method, path, event, body, identity, who, trace) {
       const baseUrl = process.env.ZAKICORP_TTS_URL;
       if (!apiKey || !baseUrl) return response(500, { error: "ZakiCorp TTS not configured" });
 
+      const zakicorpHeaders = {
+        "Authorization": `Bearer ${apiKey}`, "Content-Type": "application/json",
+        // X-Zakicorp-Edge-Key: Cloudflareの拠点で検査する合言葉（WAFカスタムルール）。未設定なら送らない
+        ...(secret("ZAKICORP_EDGE_KEY") ? { "X-Zakicorp-Edge-Key": secret("ZAKICORP_EDGE_KEY") } : {}),
+      };
+
+      if (body.engine === "voxcpm2") {
+        // ZakiCorp のもう1つのエンジン（VoxCPM2）。同じホストの /vox 以下（docs/zakicorp-tts.md）。
+        // サーバーは録音を手本の特徴量（と書き起こし）に変えて持ち、録音そのものは残さない。S3 にも置かない。
+        // prompt_text は画面で読んでもらった文章。録音と合っていればそれを書き起こしに使い、違えばサーバーが聞き取る。
+        const voiceId = `${owner_id}_vox_${Date.now()}`;
+        const vr = await fetch(`${baseUrl}/vox/v1/speakers/register`, {
+          method: "POST",
+          headers: zakicorpHeaders,
+          body: JSON.stringify({ name: voiceId, audio_base64, mime_type: mime_type || "audio/wav",
+                                 ...(typeof body.prompt_text === "string" && body.prompt_text ? { prompt_text: body.prompt_text.slice(0, 400) } : {}) }),
+        });
+        if (!vr.ok) {
+          const errText = await vr.text();
+          // 短すぎる・声が聞き取れない（400）は利用者が録り直せば直るので、そのまま 400 で返す
+          return response(vr.status === 400 ? 400 : 502, { error: `Voice registration failed: ${errText.slice(0, 300)}` });
+        }
+        const vres = await vr.json();
+        await ddb.send(new PutCommand({
+          TableName: VOICES_TABLE,
+          Item: {
+            voice_id: voiceId,
+            provider: "ZakiCorp",
+            engine: "voxcpm2",
+            owner_id,
+            vendor_id: `vox:${voiceId}`, // "vox:" は backend/shared/tts-pcm.mjs の zakicorpTarget が読む
+            label,
+            created_at: new Date().toISOString(),
+          },
+        }));
+        console.log(`[CustomVoice] VoxCPM2 registered: ${voiceId}, owner=${owner_id}, clip=${vres.duration_s}s, used_prompt_text=${vres.used_prompt_text}, ${vres.registration_time_ms}ms`);
+        return response(200, { voice_id: voiceId, label, provider: "ZakiCorp", engine: "voxcpm2" });
+      }
+
       const voiceId = `${owner_id}_${Date.now()}`;
 
       // APIサーバーでembedding抽出
       const ttsResp = await fetch(`${baseUrl}/v1/speakers/register`, {
         method: "POST",
-        // X-Zakicorp-Edge-Key: Cloudflareの拠点で検査する合言葉（WAFカスタムルール）。未設定なら送らない
-        headers: { "Authorization": `Bearer ${apiKey}`, "Content-Type": "application/json",
-                   ...(secret("ZAKICORP_EDGE_KEY") ? { "X-Zakicorp-Edge-Key": secret("ZAKICORP_EDGE_KEY") } : {}) },
+        headers: zakicorpHeaders,
         body: JSON.stringify({ name: voiceId, audio_base64, mime_type: mime_type || "audio/wav" }),
       });
       if (!ttsResp.ok) {
@@ -873,6 +910,23 @@ async function route(method, path, event, body, identity, who, trace) {
         if (existing.Item.sample_key) {
           await s3.send(new DeleteObjectCommand({ Bucket: SPEAKERS_BUCKET, Key: existing.Item.sample_key }));
         }
+      } else if (existing.Item.engine === "voxcpm2") {
+        // ZakiCorp（VoxCPM2）: サーバーが持っている手本の特徴量を消す（無ければ無視）。S3 には何も置いていない
+        const apiKey = secret("ZAKICORP_API_KEY");
+        const baseUrl = process.env.ZAKICORP_TTS_URL;
+        if (!apiKey || !baseUrl) return response(500, { error: "ZakiCorp TTS not configured" });
+        let dr;
+        try {
+          dr = await fetch(`${baseUrl}/vox/v1/speakers/${encodeURIComponent(voiceId)}`, {
+            method: "DELETE",
+            headers: { "Authorization": `Bearer ${apiKey}`,
+                       ...(secret("ZAKICORP_EDGE_KEY") ? { "X-Zakicorp-Edge-Key": secret("ZAKICORP_EDGE_KEY") } : {}) },
+          });
+        } catch (e) {
+          return response(502, { error: "ZakiCorp TTS is unreachable; the voice was not deleted" });
+        }
+        // 声のデータが残ったまま一覧から消えないよう、サーバー側で消せなかったら行も残す
+        if (!dr.ok && dr.status !== 404) return response(502, { error: `ZakiCorp delete failed: ${dr.status}` });
       } else {
         // ZakiCorp: S3の embedding を削除
         await s3.send(new DeleteObjectCommand({

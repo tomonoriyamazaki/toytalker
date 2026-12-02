@@ -330,7 +330,8 @@ export default function Settings() {
 
   // カスタムボイス
   type CustomVoiceItem = { voice_id: string; label: string; vendor_id: string; owner_id?: string; created_at?: string; provider?: string };
-  type CvProvider = "Cartesia" | "ZakiCorp";
+  // "ZakiCorpVox" は画面の選択肢の名前。サーバーへは provider "ZakiCorp" + engine "voxcpm2" で送る（ZakiCorp の2つ目のエンジン）
+  type CvProvider = "Cartesia" | "ZakiCorp" | "ZakiCorpVox";
   const [cvProvider, setCvProvider] = useState<CvProvider>("Cartesia");
   const [customVoices, setCustomVoices] = useState<CustomVoiceItem[]>([]);
   const [customVoicesLoading, setCustomVoicesLoading] = useState(false);
@@ -343,11 +344,13 @@ export default function Settings() {
   const [editingVoiceId, setEditingVoiceId] = useState<string | null>(null);
   const [editingVoiceLabel, setEditingVoiceLabel] = useState("");
   const [cvUploadedFile, setCvUploadedFile] = useState<{ uri: string; name: string; mimeType: string; durationSec: number } | null>(null);
-  // Cartesiaのクローンは長めの音声のほうが似るので10秒、ZakiCorpは従来どおり5秒
-  const CV_DURATION = cvProvider === "Cartesia" ? 10 : 5;
-  const CV_GUIDE_TEXT = "以下の文章を、普段の声で読み上げてください：\n\n「こんにちは！今日はとてもいい天気ですね。一緒にお散歩に行きませんか？楽しいお話をたくさんしましょう。」"
+  // Cartesiaのクローンは長めの音声のほうが似るので10秒、ZakiCorpは従来どおり5秒。
+  // ZakiCorp V2 は下の文章を読み切れる10秒（文章どおりに読んだ録音を手本にするので、読み終わったあとの雑談は頼まない）
+  const CV_DURATION = cvProvider === "ZakiCorp" ? 5 : 10;
+  const CV_GUIDE_SENTENCE = "こんにちは！今日はとてもいい天気ですね。一緒にお散歩に行きませんか？楽しいお話をたくさんしましょう。";
+  const CV_GUIDE_TEXT = `以下の文章を、普段の声で読み上げてください：\n\n「${CV_GUIDE_SENTENCE}」`
     + (cvProvider === "Cartesia" ? "\n\n読み終わっても時間が残っていたら、好きな食べ物や今日あったことを、そのまま話し続けてください。" : "");
-  const CV_PROVIDER_LABEL: Record<CvProvider, string> = { Cartesia: "Cartesia（高品質）", ZakiCorp: "ZakiCorp（β版）" };
+  const CV_PROVIDER_LABEL: Record<CvProvider, string> = { Cartesia: "Cartesia（高品質）", ZakiCorp: "ZakiCorp（β版）", ZakiCorpVox: "ZakiCorp V2（β版）" };
   const changeCvProvider = (p: CvProvider) => {
     if (cvRecording || p === cvProvider) return;
     setCvProvider(p);
@@ -598,7 +601,13 @@ export default function Settings() {
       const res = await apiFetch(`/custom-voices`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ label: cvName.trim(), audio_base64: audioBase64, owner_id: ownerId, mime_type: mimeType, provider: cvProvider }),
+        body: JSON.stringify({
+          label: cvName.trim(), audio_base64: audioBase64, owner_id: ownerId, mime_type: mimeType,
+          ...(cvProvider === "ZakiCorpVox"
+            // 録音なら読んでもらった文章も送る（サーバーが録音と照らして、合っていれば書き起こしに使う）。ファイルのときは送らない
+            ? { provider: "ZakiCorp", engine: "voxcpm2", ...(cvUploadedFile ? {} : { prompt_text: CV_GUIDE_SENTENCE }) }
+            : { provider: cvProvider }),
+        }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -838,7 +847,10 @@ export default function Settings() {
           </View>
         </TouchableOpacity>
         <Text style={{ fontSize: 12, color: "#888", lineHeight: 18 }}>
-          録音そのものは運営者のサーバーにもスマホにも残しません。作ったボイスは一覧からいつでも消せます{cvProvider === "Cartesia" ? "（Cartesia 側の声のデータも消えます）" : ""}。
+          {cvProvider === "ZakiCorpVox"
+            // V2 が持つ声のデータは録音を符号化したもので、元の録音に近い音へ戻せる。「録音は残しません」とは書かない
+            ? "録音のファイルは残しませんが、声のデータは録音をもとにした手本として運営者のサーバーに保存します。作ったボイスは一覧からいつでも消せます（声のデータも消えます）。"
+            : `録音そのものは運営者のサーバーにもスマホにも残しません。作ったボイスは一覧からいつでも消せます${cvProvider === "Cartesia" ? "（Cartesia 側の声のデータも消えます）" : ""}。`}
           <Text style={{ color: "#007AFF" }} onPress={() => Linking.openURL(PRIVACY_URL)}> プライバシーポリシー</Text>
         </Text>
       </View>
@@ -962,15 +974,15 @@ export default function Settings() {
             <View style={{ width: "100%", marginBottom: 20 }}>
               <Text style={{ fontSize: 13, color: "#666", marginBottom: 6 }}>作成に使うエンジン</Text>
               <View style={{ flexDirection: "row", gap: 8 }}>
-                {(["Cartesia", "ZakiCorp"] as CvProvider[]).map((p) => (
+                {(["Cartesia", "ZakiCorp", "ZakiCorpVox"] as CvProvider[]).map((p) => (
                   <TouchableOpacity
                     key={p}
                     onPress={() => changeCvProvider(p)}
                     disabled={cvRecording}
-                    style={{ flex: 1, paddingVertical: 10, borderRadius: 10, borderWidth: 1, alignItems: "center",
+                    style={{ flex: 1, paddingVertical: 10, paddingHorizontal: 4, borderRadius: 10, borderWidth: 1, alignItems: "center", justifyContent: "center",
                       borderColor: cvProvider === p ? "#007AFF" : "#ddd", backgroundColor: cvProvider === p ? "#E5F0FF" : "#fff", opacity: cvRecording ? 0.5 : 1 }}
                   >
-                    <Text style={{ fontSize: 14, fontWeight: cvProvider === p ? "700" : "500", color: cvProvider === p ? "#007AFF" : "#555" }}>{CV_PROVIDER_LABEL[p]}</Text>
+                    <Text style={{ fontSize: 13, textAlign: "center", fontWeight: cvProvider === p ? "700" : "500", color: cvProvider === p ? "#007AFF" : "#555" }}>{CV_PROVIDER_LABEL[p]}</Text>
                   </TouchableOpacity>
                 ))}
               </View>

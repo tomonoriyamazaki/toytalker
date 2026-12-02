@@ -16,7 +16,7 @@
   import { deviceSettings } from "../shared/device-settings.mjs";
   import { recordDeviceStatus } from "../shared/device-status.mjs";
 import { checkDeviceKey, deviceGate, loadDeviceRow } from "../shared/auth.mjs";
-import { trimSilence } from "../shared/tts-pcm.mjs";
+import { trimSilence, zakicorpTarget } from "../shared/tts-pcm.mjs";
 import { chatLogEnabled } from "../shared/chat-log.mjs";
 import { recordTurn } from "../shared/turn-record.mjs";
 import { saveChatLog } from "../shared/chat-log.mjs";
@@ -394,7 +394,10 @@ async function ttsBufferOpenAI(text, voice, ttsModel) {
     const key = secret("ZAKICORP_API_KEY");
     const baseUrl = process.env.ZAKICORP_TTS_URL;
     if (!key || !baseUrl) throw new Error("ZAKICORP_API_KEY or ZAKICORP_TTS_URL is not set");
-    const resp = await fetch(`${baseUrl}/v1/tts/stream`, {
+    // 声が "vox:<名前>" なら VoxCPM2（/vox/...）、それ以外は Qwen3-TTS
+    const target = zakicorpTarget(speaker);
+    speaker = target.speaker;
+    const resp = await fetch(`${baseUrl}${target.prefix}/v1/tts/stream`, {
       method: "POST",
       headers: {
         "Authorization": `Bearer ${key}`,

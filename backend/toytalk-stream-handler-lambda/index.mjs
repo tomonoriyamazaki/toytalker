@@ -7,6 +7,7 @@
   import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
   import { DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb";
   import { ensureSecrets, secret } from "../shared/secrets.mjs";
+  import { zakicorpTarget } from "../shared/tts-pcm.mjs";
   import { tableName } from "../shared/tables.mjs";
   import { checkBalance, NO_BALANCE } from "../shared/wallet.mjs";
   import { chatStream, toolRoundMessages, searchWeb, WEB_SEARCH_TOOL, TOOL_RESULT_INSTRUCTION, SEARCH_TOOL_HINT, searchCallArgs, isSearchPreface, isSearchPromiseOnly, inlineLastToolRound, loadDefaultLlm } from "../shared/llm.mjs";
@@ -469,7 +470,10 @@ import { normalizeModelKey } from "../shared/tts-vendors.mjs";
     const key = secret("ZAKICORP_API_KEY");
     const baseUrl = process.env.ZAKICORP_TTS_URL;
     if (!key || !baseUrl) throw new Error("ZAKICORP_API_KEY or ZAKICORP_TTS_URL is not set");
-    const resp = await fetch(`${baseUrl}/v1/tts/stream`, {
+    // 声が "vox:<名前>" なら VoxCPM2（/vox/...）、それ以外は Qwen3-TTS
+    const target = zakicorpTarget(speaker);
+    speaker = target.speaker;
+    const resp = await fetch(`${baseUrl}${target.prefix}/v1/tts/stream`, {
       method: "POST",
       headers: {
         "Authorization": `Bearer ${key}`,

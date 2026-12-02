@@ -14,6 +14,21 @@
 - 待ちが常態化したら `.env` の `TTS_BATCH_CLASSES` を `1,2,4,8,16,32` に戻す（VRAM約19GB）。48件構成は未実装・未計測で、見込みは [バッチエンジンの文書](qwen3-tts-batch-engine-2026-09-12.md) 第3版。
 - 主の声（ZakiCorp を含む）が失敗するか1文に3秒を超えたときのずんだもんへの切り替えは [TTSフォールバック](tts-fallback-and-notifications.md)。
 
+## 2つ目のエンジン: VoxCPM2（2026-12-02 に作成。**本番へは未反映**）
+
+ZakiCorp の裏のエンジンを Qwen3-TTS と VoxCPM2（OpenBMB、2B、Apache-2.0）の2つにする。既存の声は Qwen のまま動かし、新しく登録する声で VoxCPM2 を選べるようにする（Qwen の `.pt` は VoxCPM2 で読めないので、差し替えではなく並べる）。
+
+- **状態**: サーバー・Lambda・監視・アプリのコードは書いてある（ブランチ `zakicorp-vox` と `tts-models/voxcpm2/`）。確かめたのはローカルだけ（8001番でテスト用の鍵を使い、登録・生成・同時3件・削除。生成した音声を音声認識にかけて文章どおり）。**監視タスクへの登録、cloudflared の設定、Lambda の deploy、アプリの配布はまだ**。残りは [ロードマップ](roadmap.md) の 53。
+- **所在**: `C:\Users\exodj\projects\tts-models\voxcpm2\`（`api_server.py`、専用の `.venv`（Python 3.10、torch 2.11+cu128、voxcpm 2.0.3、triton-windows、faster-whisper）、計測用の `bench.py`、通しの確認用の `test_api.py`）。重みは Hugging Face の既定キャッシュ（`~/.cache/huggingface/hub/models--openbmb--VoxCPM2`）。**`triton-windows` が無いと `torch.compile` が効かず、生成が約3.5倍遅くなる**（RTF 0.83 → 0.23）。
+- **公開の形**: ホストは同じ `tts.zakicorp.com`。パスが `/vox/` で始まる要求を cloudflared が 8001番へ回す（それ以外は今までどおり 8000番の Qwen）。合言葉の WAF ルールと API キーは Qwen と共通。`ZAKICORP_TTS_URL` は増やさない。
+- **API**（`/vox` 以下。形は Qwen 版と同じ）: `GET /vox/health`、`POST /vox/v1/tts/stream`（PCM16・モノラル・**24kHz**。モデルの出力は 48kHz で、サーバーが半分に落として返す。ESP32 が 24kHz 前提のため）、`POST /vox/v1/speakers/register`（`prompt_text` を足せる）、`DELETE /vox/v1/speakers/{name}`、`GET /vox/v1/speakers`。
+- **声の決まり**: `toytalker-voices` の行は `provider=ZakiCorp`、`engine=voxcpm2`、`voice_id={owner_id}_vox_{時刻}`、**`vendor_id=vox:{voice_id}`**。Lambda は `vendor_id` の先頭が `vox:` なら `/vox` へ頼む（`backend/shared/tts-pcm.mjs` の `zakicorpTarget`。本文2本・相槌・読み上げで共通）。原価の行は Qwen と同じ `zakicorp#tts`。
+- **声のデータ**: VoxCPM2 のクローンは学習ではなく、毎回の生成に「手本の録音とその書き起こし」を渡す方式。サーバーは登録のときに録音を VAE の特徴量へ変えて `speakers/<名前>.pt`（特徴量と書き起こし）に保存し、録音のファイルはその場で消す。S3 には置かない（PC のディスクが壊れたら録り直し）。**この特徴量は元の録音に近い音へ戻せる**ので、Qwen の話者埋め込みより録音に近い。アプリの同意の文は V2 だけ「録音そのものは残しません」と書かない形にしてある。**この形で出すと決めた（2026-12-02）**。プライバシーポリシー（`web/site/privacy.html`）の「声の登録」に V2 の説明を足した（サイトへの公開は未）。
+- **書き起こし**: アプリは録音のとき画面の例文（`CV_GUIDE_SENTENCE`）を `prompt_text` で送る。サーバーは録音を faster-whisper（medium、CPU）で聞き取り、例文と8割以上合っていれば例文を、違えば聞き取った文を書き起こしに使う。書き起こしが録音とずれると読みが崩れる（計測で確認）。
+- **計測（2026-12-02、RTX 5090、Qwen を動かしたまま、1件ずつ）**: 最初の音まで約70ms、RTF 0.23（10ステップ）/ 0.33（25ステップ）、VRAM 約6.5GiB、起動は約30秒（初回のコンパイルは約90秒）。同時3件を投げると順番待ちになり、3件目の最初の音は約1.7秒後。
+- **制約**: (1) **1件ずつ処理する**（Qwen のようなバッチ処理は無い）。重なると後の要求が待ち、1文に3秒を超えればずんだもんへ切り替わる。(2) 日本語の読みは Qwen より崩れやすい。ひらがなだけの短い文で、数文に1回どこかが崩れた（書き起こし付き・10ステップが一番ましだった。既定はこの設定で、`VOX_STEPS` で変えられる）。(3) Qwen と同時に要求が来たときの速度は未計測。(4) VRAM は Qwen 4件構成（約6GiB）と合わせて約12.5GiB。同じ GPU で動画生成（ComfyUI、約19GiB）を動かすと 32GiB に収まらない。**VoxCPM2 は常駐させると決めた（2026-12-02）**ので、動画生成に使える VRAM はその分減る。
+- **聞いた結果（2026-12-02）**: 手本の音声だけを渡す方式は「Qwen より悪い」、書き起こしも渡す方式は「かなり良くなった」。
+
 ## 公開経路（2026-09-13にCloudflare Tunnelへ切替）
 
 - 公開URLは固定の **`https://tts.zakicorp.com`**。Cloudflare Tunnel `toytalker-tts`（ID `8bc0e7f0-…`、locally-managed）を Windowsサービス `cloudflared`（自動起動）が張る。東京拠点、無料プラン、転送量課金なし。

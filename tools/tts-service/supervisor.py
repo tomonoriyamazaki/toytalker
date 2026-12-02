@@ -71,8 +71,10 @@ def find_process(executable, argument, root=None):
 
 
 class Component:
-    def __init__(self, name, command, match_arg, config):
+    def __init__(self, name, command, match_arg, config, cwd=None):
         self.name, self.command, self.match_arg, self.config = name, command, match_arg, config
+        # Working directory. Also tells this API apart from another one started from a different folder.
+        self.cwd = cwd or config["root"]
         self.process = None
         self.owned = False
         self.failed_since = None
@@ -88,13 +90,13 @@ class Component:
         if time.monotonic() < self.next_start:
             return
         self.process = find_process(self.command[0], self.match_arg,
-                                    self.config["root"] if self.name == "api" else None)
+                                    None if self.name == "ngrok" else self.cwd)
         if self.process:
             self.owned = False
             LOG.info("%s adopting existing pid=%s", self.name, self.process.pid)
         else:
             with (Path(self.config["logs"]) / f"{self.name}.log").open("ab") as output:
-                child = subprocess.Popen(self.command, cwd=self.config["root"], stdout=output,
+                child = subprocess.Popen(self.command, cwd=self.cwd, stdout=output,
                                          stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
             self.process = psutil.Process(child.pid)
             self.owned = True
@@ -155,6 +157,36 @@ class QueueWatch:
         return True
 
 
+def extra_apis(config):
+    """Other API servers to keep running beside the main one (config.json "extra_apis").
+
+    Each entry: {"name", "python", "root", "script", "health"}. Example: the VoxCPM2 server, which has its
+    own venv and folder and listens on 8001 (health http://127.0.0.1:8001/vox/health). They inherit the same
+    environment (scripts/.env), log to <name>.log, and are only checked on 127.0.0.1.
+    """
+    result = []
+    for item in config.get("extra_apis") or []:
+        if item["name"] in ("api", "ngrok"):
+            raise RuntimeError("extra_apis name must not be 'api' or 'ngrok'")
+        component = Component(item["name"], [item["python"], "-u", item["script"]], item["script"], config, cwd=item["root"])
+        result.append((component, item["health"]))
+    return result
+
+
+def watch_extra(component, health_url):
+    """One recovery step for an extra API. Returns an error message, or None when the step itself worked."""
+    try:
+        component.ensure_running()
+        try:
+            healthy = get_json(health_url).get("status") == "ok"
+        except Exception:
+            healthy = False
+        component.health(healthy)
+        return None
+    except Exception as error:
+        return f"{type(error).__name__}: {error}"
+
+
 def probe(config):
     import torch
     if not torch.cuda.is_available():
@@ -201,6 +233,10 @@ def run(config):
             stray.terminate()
     else:
         tunnel = Component("ngrok", [config["ngrok"], "http", "8000", "--config", config["ngrok_config"]], "8000", config)
+    extras = extra_apis(config)
+    for component, health_url in extras:
+        LOG.info("Extra API: %s (%s) health %s", component.name, component.cwd, health_url)
+    extra_errors = {}
     queue_watch = QueueWatch(config)
     synced_url = None
     next_sync = 0
@@ -243,6 +279,13 @@ def run(config):
             if message != last_error:
                 LOG.error("Recovery loop: %s", message)
             last_error = message
+        # Extra APIs are kept alive separately: a failure here must never get in the way of the main API above,
+        # and a failure above must not stop these from being restarted.
+        for component, health_url in extras:
+            message = watch_extra(component, health_url)
+            if message and message != extra_errors.get(component.name):
+                LOG.error("Recovery loop (%s): %s", component.name, message)
+            extra_errors[component.name] = message
         time.sleep(15)
 
 

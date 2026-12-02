@@ -76,6 +76,48 @@ class RecoveryTests(unittest.TestCase):
 
 
 
+class ExtraApiTests(unittest.TestCase):
+    VOX = {"name": "vox", "python": "C:/vox/.venv/Scripts/python.exe", "root": "C:/vox",
+           "script": "api_server.py", "health": "http://127.0.0.1:8001/vox/health"}
+
+    def test_no_extra_apis_by_default(self):
+        self.assertEqual(service.extra_apis({"root": "C:/tts"}), [])
+
+    @patch.object(service, "find_process")
+    def test_extra_api_runs_from_its_own_folder_and_python(self, find):
+        (component, health_url), = service.extra_apis({"root": "C:/tts", "extra_apis": [self.VOX]})
+        self.assertEqual(component.command, ["C:/vox/.venv/Scripts/python.exe", "-u", "api_server.py"])
+        self.assertEqual(health_url, "http://127.0.0.1:8001/vox/health")
+        find.return_value = Mock(pid=44)
+        component.ensure_running()
+        # Same script name as the main API: the folder is what keeps the two apart.
+        find.assert_called_once_with("C:/vox/.venv/Scripts/python.exe", "api_server.py", "C:/vox")
+
+    @patch.object(service, "find_process")
+    def test_main_api_is_still_matched_by_its_root(self, find):
+        find.return_value = Mock(pid=45)
+        service.Component("api", ["python.exe", "api_server.py"], "api_server.py", {"root": "C:/tts"}).ensure_running()
+        find.assert_called_once_with("python.exe", "api_server.py", "C:/tts")
+
+    def test_reserved_names_are_refused(self):
+        with self.assertRaises(RuntimeError):
+            service.extra_apis({"root": "C:/tts", "extra_apis": [dict(self.VOX, name="api")]})
+
+    @patch.object(service, "get_json")
+    def test_watch_extra_reports_errors_instead_of_raising(self, get_json):
+        component = Mock()
+        component.ensure_running.side_effect = RuntimeError("Multiple matching processes")
+        self.assertEqual(service.watch_extra(component, "http://x"), "RuntimeError: Multiple matching processes")
+        component = Mock()
+        get_json.side_effect = OSError("refused")
+        self.assertIsNone(service.watch_extra(component, "http://x"))
+        component.health.assert_called_once_with(False)
+        get_json.side_effect = None
+        get_json.return_value = {"status": "ok"}
+        service.watch_extra(component, "http://x")
+        component.health.assert_called_with(True)
+
+
 class QueueWatchTests(unittest.TestCase):
     @patch.object(service.time, "monotonic")
     def test_warns_on_queue_or_wait_at_most_every_five_minutes(self, clock):

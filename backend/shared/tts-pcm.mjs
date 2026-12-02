@@ -177,11 +177,24 @@ async function sakura(text, model) {
   return { buf: pcm, rate: sampleRate };
 }
 
-async function zakicorp(text, speaker) {
+/**
+ * ZakiCorp の声（toytalker-voices の vendor_id）から、頼む先のパスと話者名を決める。
+ * ZakiCorp には裏のエンジンが2つあり、同じホストのパスで分かれる（docs/zakicorp-tts.md）。
+ *   "vox:<名前>" → VoxCPM2（/vox/v1/...）。それ以外 → Qwen3-TTS（/v1/...）
+ * @param {string} vendorId
+ * @returns {{ prefix: string, speaker: string }} prefix は ZAKICORP_TTS_URL の直後に足す（"" か "/vox"）
+ */
+export function zakicorpTarget(vendorId) {
+  const id = String(vendorId ?? "");
+  return id.startsWith("vox:") ? { prefix: "/vox", speaker: id.slice(4) } : { prefix: "", speaker: id };
+}
+
+async function zakicorp(text, voice) {
   const key = secret("ZAKICORP_API_KEY");
   const baseUrl = process.env.ZAKICORP_TTS_URL;
   if (!key || !baseUrl) throw new Error("ZAKICORP_API_KEY or ZAKICORP_TTS_URL is not set");
-  const resp = await fetch(`${baseUrl}/v1/tts/stream`, {
+  const { prefix, speaker } = zakicorpTarget(voice);
+  const resp = await fetch(`${baseUrl}${prefix}/v1/tts/stream`, {
     method: "POST",
     // X-Zakicorp-Edge-Key: Cloudflareの拠点で検査する合言葉（WAFカスタムルール）。未設定なら送らない
     headers: { "Authorization": `Bearer ${key}`, "Content-Type": "application/json",

@@ -19,7 +19,7 @@ import { authenticate, authGate, describeAuth, resolveOwner } from "../shared/au
 import { loadPricingCache, getExchangeRate, calcTtsCost, addUsage } from "../shared/cost.mjs";
 import { normalizeModelKey } from "../shared/tts-vendors.mjs";
 import { handleKeyholder } from "./keyholder.mjs";
-import { parseWav } from "../shared/tts-pcm.mjs";
+import { parseWav, zakicorpTarget } from "../shared/tts-pcm.mjs";
 
 const ddbClient = new DynamoDBClient({ region: "ap-northeast-1" });
 const ddb = DynamoDBDocumentClient.from(ddbClient);
@@ -247,7 +247,10 @@ async function ttsToBase64ZakiCorp(text, { speaker = "vivian", language = "Japan
   const key = secret("ZAKICORP_API_KEY");
   const baseUrl = process.env.ZAKICORP_TTS_URL;
   if (!key || !baseUrl) throw new Error("ZAKICORP_API_KEY or ZAKICORP_TTS_URL is not set");
-  const resp = await fetch(`${baseUrl}/v1/tts/stream`, {
+  // 声が "vox:<名前>" なら VoxCPM2（/vox/...）、それ以外は Qwen3-TTS
+  const target = zakicorpTarget(speaker);
+  speaker = target.speaker;
+  const resp = await fetch(`${baseUrl}${target.prefix}/v1/tts/stream`, {
     method: "POST",
     // X-Zakicorp-Edge-Key: Cloudflareの拠点で検査する合言葉（WAFカスタムルール）。未設定なら送らない
     headers: { "Authorization": `Bearer ${key}`, "Content-Type": "application/json",

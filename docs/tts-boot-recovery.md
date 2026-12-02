@@ -109,6 +109,30 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\tts-service\swit
 
 波形復号の左文脈は同じ `.env` の `TTS_CONTEXT_FRAMES` で決まる（`api_server_batch.py` の既定値は25）。2026-09-13 19:02から `12`（聴取で25と区別がつかず、同時32件時の復号時間が約半分になる。計測は [バッチエンジンの文書](qwen3-tts-batch-engine-2026-09-12.md) 第3版）。起動ログの `engine ready: ... context_frames=12 (4.2s)` で確認する。行を消すと25に戻る。
 
+## 2つ目のエンジン（VoxCPM2）を足す・外す
+
+2026-12-02 追加。状態と仕組みは [ZakiCorp TTS](zakicorp-tts.md) の「2つ目のエンジン」。監視タスクは `config.json` の `extra_apis` に書いた API も起動して見張る（Qwen とは別々に扱い、片方の失敗がもう片方を止めない。ログは `logs/vox.log`、確認は `http://127.0.0.1:8001/vox/health` だけ）。
+
+**足す**（管理者PowerShell、リポジトリルート。Qwen の API も約40秒止まる）:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\tts-service\switch-api.ps1 -ApiScript api_server_batch.py -VoxRoot C:\Users\exodj\projects\tts-models\voxcpm2
+```
+
+**公開する**: `C:\Users\exodj\.cloudflared\config.yml` の ingress で、今の `tts.zakicorp.com` の行の**前**に次を足す（上から順に照合される）。サービスが読んでいるのはこのファイル（ImagePath の `--config`。2026-12-02 に確認）で、`systemprofile` 側の複製ではない。そのあと管理者で `Restart-Service cloudflared`（トンネルの張り直しで Qwen も数秒切れる）。
+
+```yaml
+  - hostname: tts.zakicorp.com
+    path: ^/vox/
+    service: http://127.0.0.1:8001
+```
+
+**確認**: 合言葉のヘッダーを付けて `https://tts.zakicorp.com/vox/health` が `{"status":"ok"}`、`https://tts.zakicorp.com/health` も今までどおり。合言葉なしはどちらも 403。
+
+**外す**: `switch-api.ps1 ... -VoxRoot ''`（`extra_apis` を空にして 8001番を止める）。cloudflared の行は残しても害はない（`/vox/` が 502 になるだけ）。VoxCPM2 の声を選んでいるキャラクターは、返答のたびにずんだもんへ切り替わる。
+
+設定は `tts-models/faster-qwen3-tts/scripts/.env`（Qwen と共通で読む）に `VOX_STEPS`（既定 10）、`VOX_CFG`（既定 2.0）、`VOX_PORT`（既定 8001）を書ける。`PORT` は読まない。
+
 ## 自動起動しなかったときの手動手順
 
 管理者PowerShellを開く。以下はPCを再起動せず、TTS・ngrokの起動状態を確認・復旧する手順。
