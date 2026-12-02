@@ -460,6 +460,20 @@ export const FUNCTIONS: readonly FunctionSpec[] = [
   },
 ];
 
+/** 通知メールの共通の結び。心当たりが無いときに何をするか */
+const ALERT_IF_UNEXPECTED =
+  "心当たりが無ければ、誰かが管理者権限で AWS を操作している可能性があります。AWS アクセスポータル（SSO）のパスワードを変えてセッションを切り、" +
+  "Claude Code に「このメールが来た」と伝えて、docs/security-review-2026-10-25.md の「(d) 鍵の再発行手順」へ進む。";
+
+/**
+ * 運用者へのメールの本文（EventBridge → SNS）。1行ずつ「何が起きたか・何の通知か・どうするか」を日本語で書く
+ * （2026-12-03。英語の1行では、届いても何のための通知でどう動けばよいか分からなかった）。
+ * 文中に山かっこを書かない（EventBridge が差し込み記号と解釈して、ルールの作成に失敗する）。件名は EventBridge からは変えられない。
+ */
+function alertMail(lines: string[]): events.RuleTargetInput {
+  return events.RuleTargetInput.fromMultilineText(lines.join("\n"));
+}
+
 export class ToyTalkerStack extends cdk.Stack {
   private readonly config: StageConfig;
 
@@ -1033,30 +1047,48 @@ export class ToyTalkerStack extends cdk.Stack {
   private createBackupAlerts(config: StageConfig, vaultName: string, topic: sns.ITopic): void {
     const prefix = `ToyTalker ${config.stage}`;
     const f = (path: string) => events.EventField.fromPath(path);
-    const rule = (id: string, name: string, description: string, eventPattern: events.EventPattern, message: string) =>
+    const rule = (id: string, name: string, description: string, eventPattern: events.EventPattern, lines: string[]) =>
       new events.Rule(this, id, {
         ruleName: `toytalker-${name}-${config.stage}`,
         description,
         eventPattern,
-        targets: [new eventsTargets.SnsTopic(topic, { message: events.RuleTargetInput.fromText(message) })],
+        targets: [new eventsTargets.SnsTopic(topic, { message: alertMail(lines) })],
       });
+    const who = `誰が: ${f("$.detail.userIdentity.arn")} / いつ（UTC）: ${f("$.detail.eventTime")} / エラー: ${f("$.detail.errorCode")}（空なら操作は成功）`;
+    const byDeploy = "「誰が」に cfn-exec-role とあれば cdk deploy によるもの。直前に deploy していたなら想定どおりで、何もしなくてよい。";
 
     rule("BackupJobFailedRule", "backup-job-failed", "AWS Backup: backup job failed/aborted/expired", {
       source: ["aws.backup"],
       detailType: ["Backup Job State Change"],
       detail: { state: ["FAILED", "ABORTED", "EXPIRED"] },
-    }, `${prefix}: backup job ${f("$.detail.state")} (${f("$.detail.resourceType")} ${f("$.detail.resourceArn")}): ${f("$.detail.statusMessage")}`);
+    }, [
+      `【${prefix}】バックアップが失敗しました（${f("$.detail.state")}）`,
+      `対象: ${f("$.detail.resourceType")} ${f("$.detail.resourceArn")}`,
+      `理由: ${f("$.detail.statusMessage")}`,
+      "何の通知か: 毎日 03:00 のバックアップ（データを消されても戻せる仕組み）が、この対象だけ取れていません。",
+      "どうするか: 1回だけなら翌日のバックアップを待つ。2日続いたら Claude Code に「バックアップが失敗している」と伝えて原因を調べる。",
+    ]);
     rule("RestoreJobFailedRule", "restore-job-failed", "AWS Backup: restore job failed", {
       source: ["aws.backup"],
       detailType: ["Restore Job State Change"],
       detail: { status: ["FAILED"] },
-    }, `${prefix}: restore job FAILED (${f("$.detail.resourceType")} ${f("$.detail.restoreJobId")}): ${f("$.detail.statusMessage")}`);
+    }, [
+      `【${prefix}】バックアップからの復元が失敗しました`,
+      `対象: ${f("$.detail.resourceType")} ${f("$.detail.restoreJobId")}`,
+      `理由: ${f("$.detail.statusMessage")}`,
+      "何の通知か: 復元は人が実行したときだけ走ります。",
+      "どうするか: 自分で復元を試していたなら、理由を見てやり直す。" + ALERT_IF_UNEXPECTED,
+    ]);
     rule("BackupChangedRule", "backup-changed", "AWS Backup: backup plan or vault modified/deleted", {
       source: ["aws.backup"],
       detailType: ["Backup Plan State Change", "Backup Vault State Change"],
       detail: { state: ["MODIFIED", "DELETED"] },
-    }, `${prefix}: ${f("$.detail-type")} ${f("$.detail.state")} ${f("$.resources[0]")}. If unexpected, run: aws backup list-backup-plans / list-backup-selections`);
-    const apiMessage = `${prefix}: ${f("$.detail.eventName")} by ${f("$.detail.userIdentity.arn")} at ${f("$.detail.eventTime")} (error: ${f("$.detail.errorCode")})`;
+    }, [
+      `【${prefix}】バックアップの設定が変えられました（${f("$.detail-type")} ${f("$.detail.state")}）`,
+      `対象: ${f("$.resources[0]")}`,
+      "何の通知か: バックアップの計画か保管庫が変更・削除されると届きます。計画を消されると新しいバックアップが増えず、今あるものも35日で無くなります。",
+      "どうするか: 直前に cdk deploy でバックアップの設定を変えていたなら想定どおりで、何もしなくてよい。" + ALERT_IF_UNEXPECTED,
+    ]);
     rule("BackupApiRule", "backup-api", "AWS Backup: API calls that delete or change backup plans, selections, vaults or recovery points", {
       source: ["aws.backup"],
       detailType: ["AWS API Call via CloudTrail"],
@@ -1069,12 +1101,22 @@ export class ToyTalkerStack extends cdk.Stack {
           "StopBackupJob", "UpdateRegionSettings",
         ],
       },
-    }, apiMessage);
+    }, [
+      `【${prefix}】バックアップを消す・変える操作がありました（${f("$.detail.eventName")}）`,
+      who,
+      "何の通知か: バックアップの計画・対象・保管庫・復旧点を消す／変える操作があると届きます。侵入した人がデータを消す前にやる操作です。",
+      "どうするか: " + byDeploy + ALERT_IF_UNEXPECTED,
+    ]);
     rule("AlertTamperedRule", "alert-tampered", "Rules or alarms deleted/disabled (the backup alert path)", {
       source: ["aws.events", "aws.monitoring"],
       detailType: ["AWS API Call via CloudTrail"],
       detail: { eventName: ["DeleteRule", "DisableRule", "RemoveTargets", "DeleteAlarms", "DisableAlarmActions"] },
-    }, apiMessage);
+    }, [
+      `【${prefix}】通知の仕組み（ルール・アラーム）を消す・止める操作がありました（${f("$.detail.eventName")}）`,
+      who,
+      "何の通知か: このメールのような通知を出す仕組みそのものが消された・止められたときに届きます。侵入した人は、通知を止めてからデータやログを消します。",
+      "どうするか: " + byDeploy + ALERT_IF_UNEXPECTED,
+    ]);
 
     new cw.Alarm(this, "BackupMissingAlarm", {
       alarmName: `toytalker-backup-missing-${config.stage}`,
@@ -1112,11 +1154,14 @@ export class ToyTalkerStack extends cdk.Stack {
         detail: { bucket: { name: [CLOUDTRAIL_BUCKET_NAME] }, reason: ["DeleteObject"] },
       },
       targets: [new eventsTargets.SnsTopic(topic, {
-        message: events.RuleTargetInput.fromText(
-          `ToyTalker ${config.stage}: CloudTrail log ${f("$.detail.deletion-type")} in ${CLOUDTRAIL_BUCKET_NAME}: ${f("$.detail.object.key")} ` +
-          `(version ${f("$.detail.object.version-id")}) by ${f("$.detail.requester")} from ${f("$.detail.source-ip-address")} at ${f("$.time")}. ` +
-          `Logs are never deleted by hand. Check: aws s3api list-object-versions --bucket ${CLOUDTRAIL_BUCKET_NAME} --prefix KEY`,
-        ),
+        message: alertMail([
+          `【ToyTalker ${config.stage}】CloudTrail のログが消されました（${f("$.detail.deletion-type")}）`,
+          `ファイル: ${f("$.detail.object.key")}（版 ${f("$.detail.object.version-id")}）`,
+          `誰が（AWS アカウント）: ${f("$.detail.requester")} / どこから（IP）: ${f("$.detail.source-ip-address")} / いつ（UTC）: ${f("$.time")}`,
+          "何の通知か: CloudTrail のログ（誰がいつ AWS で何をしたかの記録）は、書いたら誰も触らず、1年後に自動で消えるだけです。人や道具が消そうとすると届きます。侵入した人が自分の操作の記録を消すときの動きです。",
+          "中身は残っています: Object Lock で1年間は版そのものを消せません。Delete Marker Created は「消えたように見せる印」が付いただけで、印を外せば戻ります。",
+          "どうするか: 自分で削除を試した直後なら何もしなくてよい。" + ALERT_IF_UNEXPECTED,
+        ]),
       })],
     });
   }
