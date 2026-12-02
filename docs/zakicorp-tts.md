@@ -14,11 +14,11 @@
 - 待ちが常態化したら `.env` の `TTS_BATCH_CLASSES` を `1,2,4,8,16,32` に戻す（VRAM約19GB）。48件構成は未実装・未計測で、見込みは [バッチエンジンの文書](qwen3-tts-batch-engine-2026-09-12.md) 第3版。
 - 主の声（ZakiCorp を含む）が失敗するか1文に3秒を超えたときのずんだもんへの切り替えは [TTSフォールバック](tts-fallback-and-notifications.md)。
 
-## 2つ目のエンジン: VoxCPM2（2026-12-02 に作成。**本番へは未反映**）
+## 2つ目のエンジン: VoxCPM2（2026-12-02 に RnD へ反映。アプリの配布は未）
 
 ZakiCorp の裏のエンジンを Qwen3-TTS と VoxCPM2（OpenBMB、2B、Apache-2.0）の2つにする。既存の声は Qwen のまま動かし、新しく登録する声で VoxCPM2 を選べるようにする（Qwen の `.pt` は VoxCPM2 で読めないので、差し替えではなく並べる）。
 
-- **状態**: サーバー・Lambda・監視・アプリのコードは書いてある（ブランチ `zakicorp-vox` と `tts-models/voxcpm2/`）。確かめたのはローカルだけ（8001番でテスト用の鍵を使い、登録・生成・同時3件・削除。生成した音声を音声認識にかけて文章どおり）。**監視タスクへの登録、cloudflared の設定、Lambda の deploy、アプリの配布はまだ**。残りは [ロードマップ](roadmap.md) の 53。
+- **状態**: サーバー・Lambda・監視・アプリのコードは書いてある（ブランチ `zakicorp-vox` と `tts-models/voxcpm2/`）。確かめたのはローカルだけ（8001番でテスト用の鍵を使い、登録・生成・同時3件・削除。生成した音声を音声認識にかけて文章どおり）。**2026-12-02 に監視タスクへの登録、cloudflared の `/vox/` の設定、Lambda 6本の deploy まで済ませた**。公開側の `/vox/health`（合言葉なしは 403）と、設定 Lambda での登録（約9秒）→ 読み上げ Lambda（約2.3秒、音声認識にかけて文章どおり）→ 削除を確認した。Qwen と並べたときの VRAM は合計約16GiB（画面まわりを含む）。**アプリの配布と実機確認、直したプライバシーポリシーの公開はまだ**。残りは [ロードマップ](roadmap.md) の 53。
 - **所在**: `C:\Users\exodj\projects\tts-models\voxcpm2\`（`api_server.py`、専用の `.venv`（Python 3.10、torch 2.11+cu128、voxcpm 2.0.3、triton-windows、faster-whisper）、計測用の `bench.py`、通しの確認用の `test_api.py`）。重みは Hugging Face の既定キャッシュ（`~/.cache/huggingface/hub/models--openbmb--VoxCPM2`）。**`triton-windows` が無いと `torch.compile` が効かず、生成が約3.5倍遅くなる**（RTF 0.83 → 0.23）。
 - **公開の形**: ホストは同じ `tts.zakicorp.com`。パスが `/vox/` で始まる要求を cloudflared が 8001番へ回す（それ以外は今までどおり 8000番の Qwen）。合言葉の WAF ルールと API キーは Qwen と共通。`ZAKICORP_TTS_URL` は増やさない。
 - **API**（`/vox` 以下。形は Qwen 版と同じ）: `GET /vox/health`、`POST /vox/v1/tts/stream`（PCM16・モノラル・**24kHz**。モデルの出力は 48kHz で、サーバーが半分に落として返す。ESP32 が 24kHz 前提のため）、`POST /vox/v1/speakers/register`（`prompt_text` を足せる）、`DELETE /vox/v1/speakers/{name}`、`GET /vox/v1/speakers`。
