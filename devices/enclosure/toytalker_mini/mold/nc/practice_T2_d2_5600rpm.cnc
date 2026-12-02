@@ -1,0 +1,84 @@
+%
+(practice_T2_d2_5600rpm)
+(T2 D=2 CR=0 - ZMIN=-1.3 - flat end mill)
+N10 G90 G94
+N20 G17
+N30 G21
+(-Attention- Property Safe Retracts is set to Clearance Height.)
+(Ensure the clearance height will clear the part and or fixtures.)
+(Raise the Z-axis to a safe height before starting the program.)
+(When using Fusion for Personal Use, the feedrate of rapid)
+(moves is reduced to match the feedrate of cutting moves,)
+(which can increase machining time. Unrestricted rapid moves)
+(are available with a Fusion Subscription.)
+
+( T2 d2  5600rpm)
+N40 M0
+(MANUAL TOOL CHANGE TO T2)
+N50 S5600 M3
+N60 G17 G90 G94
+N70 G54
+N80 G0 Z10
+N90 G0 X48.4 Y39.8
+N100 Z10
+N110 G1 Z1 F170
+N120 Z0.4 F35
+N130 Z-0.3
+N140 G18 G2 X48.6 Z-0.5 I0.2 K0 F170
+N150 G1 X48.8
+N160 G17 G3 X49 Y40 I0 J0.2
+N170 G1 Y48.7
+N180 G3 X48.7 Y49 I-0.3 J0
+N190 G1 X31.3
+N200 G3 X31 Y48.7 I0 J-0.3
+N210 G1 Y31.3
+N220 G3 X31.3 Y31 I0.3 J0
+N230 G1 X48.7
+N240 G3 X49 Y31.3 I0 J0.3
+N250 G1 Y40
+N260 G3 X48.8 Y40.2 I-0.2 J0
+N270 G1 X48.6
+N280 G18 G3 X48.4 Z-0.3 I0 K0.2
+N290 G1 Z3
+N300 Y39.8
+N310 Z1
+N320 Z-0.1 F35
+N330 Z-0.8
+N340 G2 X48.6 Z-1 I0.2 K0 F170
+N350 G1 X48.8
+N360 G17 G3 X49 Y40 I0 J0.2
+N370 G1 Y48.7
+N380 G3 X48.7 Y49 I-0.3 J0
+N390 G1 X31.3
+N400 G3 X31 Y48.7 I0 J-0.3
+N410 G1 Y31.3
+N420 G3 X31.3 Y31 I0.3 J0
+N430 G1 X48.7
+N440 G3 X49 Y31.3 I0 J0.3
+N450 G1 Y40
+N460 G3 X48.8 Y40.2 I-0.2 J0
+N470 G1 X48.6
+N480 G18 G3 X48.4 Z-0.8 I0 K0.2
+N490 G1 Z3
+N500 Y39.8
+N510 Z1
+N520 Z-0.6 F35
+N530 Z-1.1
+N540 G2 X48.6 Z-1.3 I0.2 K0 F170
+N550 G1 X48.8
+N560 G17 G3 X49 Y40 I0 J0.2
+N570 G1 Y48.7
+N580 G3 X48.7 Y49 I-0.3 J0
+N590 G1 X31.3
+N600 G3 X31 Y48.7 I0 J-0.3
+N610 G1 Y31.3
+N620 G3 X31.3 Y31 I0.3 J0
+N630 G1 X48.7
+N640 G3 X49 Y31.3 I0 J0.3
+N650 G1 Y40
+N660 G3 X48.8 Y40.2 I-0.2 J0
+N670 G1 X48.6
+N680 G18 G3 X48.4 Z-1.1 I0 K0.2
+N690 G1 Z10
+N700 M30
+%
