@@ -1115,7 +1115,7 @@ export class ToyTalkerStack extends cdk.Stack {
         message: events.RuleTargetInput.fromText(
           `ToyTalker ${config.stage}: CloudTrail log ${f("$.detail.deletion-type")} in ${CLOUDTRAIL_BUCKET_NAME}: ${f("$.detail.object.key")} ` +
           `(version ${f("$.detail.object.version-id")}) by ${f("$.detail.requester")} from ${f("$.detail.source-ip-address")} at ${f("$.time")}. ` +
-          `Logs are never deleted by hand. Check: aws s3api list-object-versions --bucket ${CLOUDTRAIL_BUCKET_NAME} --prefix <key>`,
+          `Logs are never deleted by hand. Check: aws s3api list-object-versions --bucket ${CLOUDTRAIL_BUCKET_NAME} --prefix KEY`,
         ),
       })],
     });
