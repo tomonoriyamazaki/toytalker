@@ -696,12 +696,11 @@ export class ToyTalkerStack extends cdk.Stack {
 
     // ---- 消されても戻せる仕組み: AWS Backup + Vault Lock（ロードマップ10(a)） ----
     if (config.backup && !importPhase) {
-      // CloudTrail の保管先（toytalker-org スタック、管理アカウントだけ）も金庫に入れる。操作記録を消されても戻せるようにする
-      const cloudTrailBucket = config.organizationId
-        ? [s3.Bucket.fromBucketName(this, "CloudTrailBucketRef", CLOUDTRAIL_BUCKET_NAME)]
-        : [];
-      this.createImmutableBackup(config, Object.values(tables), [speakersBucket, firmwareBucket, ...cloudTrailBucket], opsTopic);
+      // CloudTrail の保管先は金庫に入れない（2026-12-02、ロードマップ54）。小さいファイルが大量にあり、毎日全部の ACL とタグを
+      // 読まれて S3 のリクエスト料金が増え続けた。守りは toytalker-org スタックの Object Lock
+      this.createImmutableBackup(config, Object.values(tables), [speakersBucket, firmwareBucket], opsTopic);
     }
+    if (config.organizationId && !importPhase) this.createCloudTrailBucketAlerts(config, opsTopic);
 
     // ---- 温めルール（5分ごと、5本へ {"warmup":true}） ----
     const warmTargets = FUNCTIONS.filter((s) => s.warm).map((s) => functions.get(s.key)!);
@@ -1093,6 +1092,33 @@ export class ToyTalkerStack extends cdk.Stack {
       comparisonOperator: cw.ComparisonOperator.LESS_THAN_THRESHOLD,
       treatMissingData: cw.TreatMissingData.BREACHING, // 完了の無い時間はデータ自体が出ない
     }).addAlarmAction(new cwActions.SnsAction(topic));
+  }
+
+  /**
+   * CloudTrail の保管先（toytalker-org スタックのバケット）でファイルが消されたらメールする（ロードマップ54、2026-12-02）。
+   * ログは書いたら変えないので、人や道具による削除は1件でも異常。Object Lock で版そのものは期限まで消せないが、削除マーカーは
+   * 付けられる（消えたように見せられる）ので拾う。ライフサイクルの期限切れは reason が "Lifecycle Expiration" なので鳴らない。
+   * 上書き（新しい版）は正常な書き込みと区別できないので拾わない（ログ検証 `aws cloudtrail validate-logs` で分かる）。
+   * バケット側の EventBridge 通知は toytalker-org スタックが有効にする。AWS サービスのイベントのルールは無料。
+   */
+  private createCloudTrailBucketAlerts(config: StageConfig, topic: sns.ITopic): void {
+    const f = (path: string) => events.EventField.fromPath(path);
+    new events.Rule(this, "CloudTrailLogDeletedRule", {
+      ruleName: `toytalker-cloudtrail-log-deleted-${config.stage}`,
+      description: "CloudTrail log bucket: an object was deleted by a request (not by lifecycle)",
+      eventPattern: {
+        source: ["aws.s3"],
+        detailType: ["Object Deleted"],
+        detail: { bucket: { name: [CLOUDTRAIL_BUCKET_NAME] }, reason: ["DeleteObject"] },
+      },
+      targets: [new eventsTargets.SnsTopic(topic, {
+        message: events.RuleTargetInput.fromText(
+          `ToyTalker ${config.stage}: CloudTrail log ${f("$.detail.deletion-type")} in ${CLOUDTRAIL_BUCKET_NAME}: ${f("$.detail.object.key")} ` +
+          `(version ${f("$.detail.object.version-id")}) by ${f("$.detail.requester")} from ${f("$.detail.source-ip-address")} at ${f("$.time")}. ` +
+          `Logs are never deleted by hand. Check: aws s3api list-object-versions --bucket ${CLOUDTRAIL_BUCKET_NAME} --prefix <key>`,
+        ),
+      })],
+    });
   }
 
   /**
