@@ -27,7 +27,7 @@ struct TurnReport {
   uint32_t firstAudioMs = 0; // t0 → 返答の最初の音声バイト（相槌は含まない）
   uint32_t playStartMs = 0;  // t0 → 返答の音声を最初に I2S へ渡した（溜め 0.34 秒の後。0.7.45 は 0.1 秒、0.7.46 は 0.2 秒。スピーカーの発声はこの数十ms後）
   // 話し終わりから音が鳴るまで（2026-11-29）。話し終わり → 音 は said_ms + 各音の時刻。最初の音は 0 でない一番小さい値
-  uint32_t saidMs = 0;       // 話し終わり（マイクのブロックRMS がこの発話の山の半分以上だった最後の時）→ t0
+  uint32_t saidMs = 0;       // 話し終わり（直近 8 秒のマイクのブロックRMS で、周りの音の 4 倍以上だった最後の時。.ino の voiceRing）→ t0
   uint32_t ackPlayMs = 0;    // t0 → 本体の短い音（QuickAck.h）を最初に I2S へ渡した。鳴らしていなければ 0
   uint32_t bcPlayMs = 0;     // t0 → 相槌を最初に I2S へ渡した。鳴らしていなければ 0（返答は play_start_ms）
   uint32_t recvEndMs = 0;    // t0 → 受信の終わり（最後まで、または割り込み・失敗で止めた）
