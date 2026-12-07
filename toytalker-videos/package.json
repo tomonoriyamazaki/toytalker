@@ -11,7 +11,7 @@
     "render:all": "npm run render:concept && npm run render:response-speed && npm run render:voice-change"
   },
   "dependencies": {
-    "@remotion/cli": "4.0.246",
+    "@remotion/cli": "4.0.549",
     "@remotion/google-fonts": "4.0.246",
     "react": "18.3.1",
     "react-dom": "18.3.1",
