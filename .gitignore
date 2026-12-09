@@ -43,3 +43,6 @@ docs/*meeting-prep*.md
 
 # draw.io temporary backups (created while a file is open)
 .$*.bkp
+
+# build123d の試し出力（外装。版を確定するときは --release で正式な場所へ書く）
+devices/enclosure/**/build_out/

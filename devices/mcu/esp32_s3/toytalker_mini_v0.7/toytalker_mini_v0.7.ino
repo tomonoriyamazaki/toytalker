@@ -298,14 +298,18 @@ struct SttGraceState {
   uint32_t resumes = 0;
   uint32_t speechPeakRms = 0;     // 録音開始から最初の <end> までのブロックRMS最大（しきい値の目安）
   uint32_t gracePeakRms = 0;      // 猶予中のブロックRMS最大
-  // 話し終わりの時刻（said_ms の起点）。猶予のしきい値（STT_GRACE_SPEECH_RMS）は発話の山より高いことが多いので使わず、
-  // この発話の山の半分以上のブロックを「声」と数える（マイクの倍率や声の大きさが違っても同じ決まりで測れる）
-  uint64_t voicePeakSq = 0;       // ブロックの二乗平均の最大（RMS の二乗）
-  uint64_t voiceFloorSq = UINT64_MAX; // 同じく最小（周りの音の目安。[SAID] の行で山と比べる）
-  unsigned long lastVoiceMs = 0;  // 山の半分以上のブロックを最後に拾った時刻（0 = まだ1ブロックも読んでいない）
 };
 static SttGraceState sttGrace;
-// 送ると決めた発話の「話し終わり」（sttGrace.lastVoiceMs）。finishUtterance が入れ、sendToLambdaAndPlay が said_ms にして消す
+// 話し終わりの時刻（said_ms の起点）。録音中のマイクのブロックRMS を直近 8 秒ぶん覚えておき、送ると決めた時にふり返って決める:
+// 周りの音 = 下から 2 割の値、声 = その 4 倍以上（最低 40）、話し終わり = 声だった最後のブロック。
+// 猶予のしきい値（STT_GRACE_SPEECH_RMS = 2500）は発話の山（200〜500）より高くて使えない。発話の山の半分で切る案は
+// 語尾を声と数えず 0.3〜1.4 秒早く出た（12/3 の試験機の記録 5 ターンで比べた。docs/esp32-firmware.md）
+static const size_t VOICE_RING = 256;            // 約 32ms のブロック × 256 = 約 8 秒
+static const uint32_t VOICE_RING_WINDOW_MS = 8000;
+static uint16_t voiceRingRms[VOICE_RING];
+static uint32_t voiceRingMs[VOICE_RING];
+static size_t voiceRingPos = 0;
+// 送ると決めた発話の「話し終わり」。finishUtterance が入れ、sendToLambdaAndPlay が said_ms にして消す（0 = 声が見つからなかった）
 static unsigned long utteranceVoiceEndMs = 0;
 // 本体側の計測（TurnReport.h）。聞き取りの途中の値。finishUtterance で sttReport へ写して次の要求に添える
 static SttReport sttProgress, sttReport;
@@ -3218,7 +3222,9 @@ void webSocketEvent(WStype_t type, uint8_t *payload, size_t length) {
         String fullText = sonioxFinalBuf + nonFinalCurrent;
         if (fullText.length() > 0) {
           // <end> と同じメッセージの確定（途中結果の差し替え）は数えない。数えると last_text_to_end_ms がいつも 0 付近になる
-          if (!foundEndToken && fullText != partialText) lastTextChangeMs = millis();
+          if (!foundEndToken && fullText != partialText) {
+            lastTextChangeMs = millis();
+          }
           if (partialText.length() == 0 && isRecording) {
             ledBlip();  // この発話の最初の文字
             startBackchannelPreconnect();  // 相槌の接続を先に張る（10文字に届いたら、これで取りに行く）
@@ -4111,11 +4117,10 @@ void loop() {
       // 話し終わりの時刻（said_ms の起点）。猶予の判定とは別に、声を拾った最後のブロックを覚える
       if (samples > 0 && !sttInputFirstBlock) {
         const uint64_t meanSq = (uint64_t)squares / samples;
-        // 文字がまだ無く、声も 3 秒拾っていなければ待ち受け中。その間の物音を発話の山にしない
-        if (partialText.length() == 0 && sttGrace.lastVoiceMs && millis() - sttGrace.lastVoiceMs > 3000) sttGrace.voicePeakSq = 0;
-        if (meanSq > sttGrace.voicePeakSq) sttGrace.voicePeakSq = meanSq;
-        if (meanSq < sttGrace.voiceFloorSq) sttGrace.voiceFloorSq = meanSq;
-        if (meanSq * 4 >= sttGrace.voicePeakSq) sttGrace.lastVoiceMs = millis();  // RMS が山の半分以上
+        const uint32_t ringRms = (uint32_t)sqrt((double)meanSq);
+        voiceRingRms[voiceRingPos] = ringRms > 65535 ? 65535 : (uint16_t)ringRms;
+        voiceRingMs[voiceRingPos] = millis();
+        voiceRingPos = (voiceRingPos + 1) % VOICE_RING;
       }
       if (samples > 0) rawSample = (uint32_t)raw[0];
       bool ok = ws.sendBIN((uint8_t*)pcm, samples * sizeof(int16_t));
@@ -4191,11 +4196,32 @@ void loop() {
 void finishUtterance(const char* why) {
   const SttGraceState g = sttGrace;
   sttGrace = SttGraceState{};
-  utteranceVoiceEndMs = g.lastVoiceMs;
-  // 山が周りの音に近い（peak と floor の差が小さい）ターンは、said_ms を当てにしない
-  Serial.printf("[SAID] voice_end_to_send_ms=%ld peak_rms=%lu floor_rms=%lu\n",
-                g.lastVoiceMs ? (long)(millis() - g.lastVoiceMs) : -1L, (unsigned long)sqrt((double)g.voicePeakSq),
-                g.voiceFloorSq == UINT64_MAX ? 0UL : (unsigned long)sqrt((double)g.voiceFloorSq));
+  {
+    // 話し終わりを直近のブロックからふり返って決める（上の voiceRing の説明）
+    static uint16_t sorted[VOICE_RING];
+    const uint32_t nowMs = millis();
+    size_t n = 0;
+    for (size_t i = 0; i < VOICE_RING; i++) {
+      if (voiceRingMs[i] && nowMs - voiceRingMs[i] <= VOICE_RING_WINDOW_MS) sorted[n++] = voiceRingRms[i];
+    }
+    uint32_t noise = 0, threshold = 0, lastVoice = 0;
+    if (n >= 8) {
+      std::nth_element(sorted, sorted + n / 5, sorted + n);
+      noise = sorted[n / 5];
+      threshold = max((uint32_t)40, noise * 4);
+      uint32_t bestAge = UINT32_MAX;
+      for (size_t i = 0; i < VOICE_RING; i++) {
+        const uint32_t age = nowMs - voiceRingMs[i];
+        if (voiceRingMs[i] && age <= VOICE_RING_WINDOW_MS && voiceRingRms[i] >= threshold && age < bestAge) {
+          bestAge = age;
+          lastVoice = voiceRingMs[i];
+        }
+      }
+    }
+    utteranceVoiceEndMs = lastVoice;
+    Serial.printf("[SAID] voice_end_to_send_ms=%ld noise_rms=%lu threshold=%lu blocks=%u\n",
+                  lastVoice ? (long)(nowMs - lastVoice) : -1L, (unsigned long)noise, (unsigned long)threshold, (unsigned)n);
+  }
   // この発話の聞き取りを次の要求に添える（TurnReport.h の SttReport）
   sttReport = sttProgress;
   sttReport.valid = true;

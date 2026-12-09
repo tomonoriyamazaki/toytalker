@@ -90,7 +90,7 @@ export function describePrevTurn(prev) {
  *     stop: done / aec / button / stream_error / connect_failed / i2s_failed
  *     pre_ms → tls_ms → send_ms → headers_ms → first_audio_ms → play_start_ms → recv_end_ms → play_end_ms、barge_ms（割り込みの判定）
  *     audio_ms（受けた音声の長さ）/ unplayed_ms（止めたとき鳴らしていなかった分）/ underruns / segments / bc / rssi_avg / rssi_min / ws_max_block_ms
- *     said_ms（話し終わり＝マイクの音量がこの発話の山の半分以上だった最後の時 → 送信を決めた時）/ ack_play_ms（本体の短い音）/ bc_play_ms（相槌）:
+ *     said_ms（話し終わり＝直近 8 秒のマイクの音量で、周りの音の 4 倍以上だった最後の時 → 送信を決めた時）/ ack_play_ms（本体の短い音）/ bc_play_ms（相槌）:
  *       話し終わりから音が鳴るまでは said_ms + 各音の時刻（返答は play_start_ms）。鳴らしていない音は 0
  *     aec_*: 声の割り込み判定の材料（AC RMS）。aec_out_sustained < aec_threshold なら、4フレーム続けてしきい値を超えた場面が無い
  *   stt: この要求の発話の聞き取り（0.7.7 から）。時刻は録音開始からの ms。

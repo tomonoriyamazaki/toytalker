@@ -86,14 +86,14 @@ CDK `infra/lib/toytalker-stack.ts` の `createImmutableBackup`。有効化は `c
 | 保管庫 | AWS Backup `toytalker-backup-rnd`（新名。暗号化は AWS 管理キー `aws/backup`、CMK は本番で） |
 | ロック | Vault Lock **コンプライアンスモード**。最小保持35日・最大36日、確定までの猶予3日（AWS の下限）。確定後は管理者・root・AWS のどれも復旧点を消せず、保管庫の設定も変えられない。復旧点が全部期限切れになれば保管庫は消せる。最大も縛るのは、無期限の復旧点を入れられて保管庫が永久に消せなくなるのを防ぐため |
 | 計画 | `toytalker-backup-rnd`、毎日 03:00 JST（開始猶予1時間・完了猶予4時間）、保持35日 |
-| 対象 | DynamoDB 8テーブル、S3 `toytalker-tts-speakers`・`toytalker-firmware`・`toytalker-cloudtrail-org`（定期スナップショット方式。継続方式は EventBridge 通知が要り、CDK管理外のファームバケットを触るので使わない。初回は全量、以後は差分） |
+| 対象 | DynamoDB 8テーブル、S3 `toytalker-tts-speakers`・`toytalker-firmware`（`toytalker-cloudtrail-org` は 2026-12-02 に外した。下の (e)。定期スナップショット方式。継続方式は EventBridge 通知が要り、CDK管理外のファームバケットを触るので使わない。初回は全量、以後は差分） |
 | ロール | `BackupRole`（AWS管理ポリシー4つ: Backup / Restores / S3Backup / S3Restore）。復元ジョブにもこのロールを渡す。ARN はスタック出力 `BackupRoleArn` |
 | 前提 | AWS Backup のアカウント設定で DynamoDB の「高度な機能」が有効（2026-10-28確認、`describe-region-settings` の `ResourceTypeManagementPreference.DynamoDB = true`）。無効だとバックアップが DynamoDB 側の管理になり保管庫のロックが効かない |
 | 費用 | データ合計約6MB（chat-logs 5.7MB、S3 4.6MB）。DynamoDB は毎日全量、S3 は差分で、35日分でも数百MB。月数十円 |
 
 効かないもの: バックアップ計画そのものは消せる（消されると翌日から新しい復旧点が増えなくなる。既存の復旧点は35日残る）。計画・選択の削除や変更、ジョブの失敗、30時間完了ジョブが無いことは、すぐメールで知らせる（下の「異常の通知」、ロードマップ12）。アカウント閉鎖は90日の猶予後に保管庫ごと消える。
 
-**異常の通知**（ロードマップ12、`lib/toytalker-stack.ts` の `createBackupAlerts`）: 月次レポートと同じ SNS トピックへメールする。EventBridge ルール5本（ジョブの失敗・中止・期限切れ／復元の失敗／計画・保管庫の変更と削除／計画・選択・保管庫・復旧点を消す／変える API 呼び出し（CloudTrail 経由で、誰がやったかが分かる）／通知の経路のルール・アラームを消す／止める API 呼び出し）と、アラーム `toytalker-backup-missing-<環境>`（保管庫の完了ジョブが30時間0件）。費用はアラームの月 $0.10 だけ。同じアカウントの管理者なら SNS トピックごと消して黙らせられるので、通知は早く気づくための補助で、守りの本体は Vault Lock。
+**異常の通知**（ロードマップ12、`lib/toytalker-stack.ts` の `createBackupAlerts`）: 月次レポートと同じ SNS トピックへメールする。文面は日本語で、どの通知も「起きたこと・何の通知か・リスク・やること・詳細」の並び（2026-12-03。件名は `AWS Notification Message` のままで変えられない）。EventBridge ルール5本（ジョブの失敗・中止・期限切れ／復元の失敗／計画・保管庫の変更と削除／計画・選択・保管庫・復旧点を消す／変える API 呼び出し（CloudTrail 経由で、誰がやったかが分かる）／通知の経路のルール・アラームを消す／止める API 呼び出し）と、アラーム `toytalker-backup-missing-<環境>`（保管庫の完了ジョブが30時間0件）。費用はアラームの月 $0.10 だけ。同じアカウントの管理者なら SNS トピックごと消して黙らせられるので、通知は早く気づくための補助で、守りの本体は Vault Lock。
 
 **ロック確定前の3日間にやること**: 初回バックアップの成功を `aws backup list-backup-jobs --by-backup-vault-name toytalker-backup-rnd` で確認し、下の復元訓練（保管庫から）を1回通す。失敗していれば `aws backup delete-backup-vault-lock-configuration --backup-vault-name toytalker-backup-rnd` でロックを外して直す。
 
@@ -162,9 +162,23 @@ SSM `/toytalker/<key>` の値（必須11本・任意2本）は AWS にしかな�
 
 ### (e) CloudTrail の保管先を守る
 
-CloudTrail は毎回別のキーで新しいファイルを書くので、バージョニングに上書き保護の意味は無い（2026-10-28、ユーザー指摘）。残るのは「消しても削除マーカーが付くだけで版が残る」の一点で、版の削除までやられれば終わり。そこで本命は **`toytalker-cloudtrail-org` を金庫（上の (a)）の対象に足す**ことにした（根治。年に数百MB）。`versioned: true` も雑な削除への保険として残す。
+**守りは S3 の Object Lock**（2026-12-02 deploy、ロードマップ54。`infra/lib/toytalker-org-stack.ts`）。CloudTrail は毎回別のキーで新しいファイルを書き、書いたら変えないので、「期限まで誰にも消せない」Object Lock が合う。
 
-バケットが消されても、CloudTrail の**イベント履歴**（トレイルと無関係にアカウント・リージョンごとに管理イベントを90日保持。利用者は消せない。`aws cloudtrail lookup-events`）で直近90日の操作は追える。データイベントは含まず、組織横断では見られない。改ざんの検知は CloudTrail 自身のログファイル検証（有効）で。
+| 項目 | 値 |
+|---|---|
+| 既定の保持 | 365日（PCI DSS・NISC・JPCERT/CC の相場が1年。バケットが組織で1つ・既定の保持はバケットで1つの値なので、全アカウント共通） |
+| モード | **ガバナンス**（`s3:BypassGovernanceRetention` があれば外せる）。動きを数日見てからコンプライアンス（root でも外せず、短くもできない）へ上げる |
+| 消す | ライフサイクル `expire-after-retention`（366日で今の版に削除マーカー、古い版は1日後に削除。ロック中の版はライフサイクルでも消せない） |
+| 削除の通知 | EventBridge ルール2本（本体スタック）が運用トピックへメール。`toytalker-cloudtrail-log-deleted-<環境>` は削除マーカーが付いたとき、`toytalker-cloudtrail-log-purged-<環境>` は版が完全に消されたとき（削除マーカーを外して元に戻したときも鳴る。直前のメールと版の番号が同じならそれ）。人や道具による削除だけで、ライフサイクルの期限切れでは鳴らない |
+| ログ検証 | 有効のまま（ダイジェスト。AWS の鍵の署名つきで、偽造はできないが消すことはできる） |
+
+- **Object Lock が守るのは元の版が残ること**。削除マーカーを付ける（消えたように見せる）ことと、同じ名前で上に重ねる（新しい版）ことは防げない。元の版は下に残るので戻せる。削除は上の通知で、上書きはログ検証（`aws cloudtrail validate-logs`）で分かる。正常ならどのファイルも版は1つで削除マーカーは無い。
+- **既定の保持は新しく書かれるファイルにだけ付く**。2026-12-02 より前の約8万個には付いていない（金庫の復旧点が35日で切れた後は消せる。RnD の試験期間のログなのでそのまま）。
+- **Object Lock は一度有効にすると無効にできず、バージョニングも止められない**（既定の保持は、ガバナンスの間は外せる）。
+- **AWS Backup の金庫からは外した**（2026-10-28 から 12-02 までは対象だった）。小さいファイルが1日 約2,070個増え（ダイジェスト = 4アカウント × 17リージョン × 24時間 = 1,632個、ログ本体 約440個）、AWS Backup は毎日全オブジェクトの ACL とタグを1個ずつ読むので、S3 のリクエスト料金が個数に比例して増え続けた（2026-11: 読み出し309万回 $1.14 + バックアップ保管 $0.34。保持期限も無かったので、1年後は月約$24 の見込みだった）。金庫に入れたときは容量（年に数百MB）だけ見て個数を見ていなかった。直した後は PUT の月 $0.3 と保管の月数円。
+- **確かめたこと（2026-12-02）**: 既存のバケットへの後付けは CloudFormation でできた（バケットの置き換えなし）。既定の保持つきのバケットへ CloudTrail は配信できる（deploy 直後のログに `GOVERNANCE`・1年後の期限が付き、`get-trail-status` の配信エラーなし。AWS の文書には記述が無い）。
+
+バケットが消されても、CloudTrail の**イベント履歴**（トレイルと無関係にアカウント・リージョンごとに管理イベントを90日保持。利用者は消せない。`aws cloudtrail lookup-events`）で直近90日の操作は追える。データイベントは含まず、組織横断では見られない。
 
 ## きっかけ
 
@@ -210,7 +224,7 @@ CloudTrail は毎回別のキーで新しいファイルを書くので、バー
 | 今すぐ | GitHubのDependabot alerts / security updates を有効化（`.github/dependabot.yml` は追加済み） | 根治 | 済（2026-10-27） |
 | 決める | Lambdaの同時実行上限（費用燃やしの天井。`reservedConcurrentExecutions`）とInvocations/Durationのアラーム | 痛み止め | 未。上限値を決める（下の「IaC点検」） |
 | 9 | Lambdaログから会話の文章を外す（保持期間は無期限のまま。2026-10-27決定）。代わりに切り分け用の1行JSON（`backend/shared/trace.mjs`） | 根治 | **済（2026-10-28 deploy）**。見方は [infra/README](../infra/README.md) の「Lambdaログの見方」。過去のログに残っている文章はそのまま（消すなら手で） |
-| 10 | 消されても戻せる仕組み: AWS Backup + Vault Lock（コンプライアンス、35日。DynamoDB 8テーブル、S3 3バケット（CloudTrail 含む））、復元訓練、鍵の再発行手順 | 根治（(d)は痛み止め） | **deploy 済（2026-10-28 19:39 JST。ロック確定は 2026-10-31 19:39 JST）**。PITR 訓練済。上の「消されても戻せる仕組み」 |
+| 10 | 消されても戻せる仕組み: AWS Backup + Vault Lock（コンプライアンス、35日。DynamoDB 8テーブル、S3 2バケット。CloudTrail バケットは 2026-12-02 から Object Lock）、復元訓練、鍵の再発行手順 | 根治（(d)は痛み止め） | **deploy 済（2026-10-28 19:39 JST。ロック確定は 2026-10-31 19:39 JST）**。PITR 訓練済。上の「消されても戻せる仕組み」 |
 | 9で | `toytalker-firmware` のTLS強制（CDK管理外。取り込みと同時に） | 根治 | **済（2026-10-28 deploy）**。バケットポリシー `FirmwareBucketPolicy` だけCDK管理。バケット本体の置き場所は未決（ロードマップ9） |
 | 本番で | DynamoDB・CloudTrail・SNS・ログのCMK暗号化（[複数アカウント計画](multi-account-iac-plan.md) の決定どおり）、CloudTrailのCloudWatch Logs連携、Config + Security Hub | 根治 | 本番アカウントで |
 

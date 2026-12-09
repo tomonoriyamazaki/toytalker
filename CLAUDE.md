@@ -11,7 +11,7 @@ Claude CodeとCodexで共有するシステム概要・開発ルール。Codex�
 - セキュリティ: [セキュリティ見直し](docs/security-review-2026-10-25.md)。送信元 IP とアクセスログの扱い（決定・法的整理・設計）は [アクセスログ](docs/access-logs.md)
 - ESP32ファーム: [ESP32ファーム](docs/esp32-firmware.md)（状態・ビルド・調査メモ一覧）
 - 基板（KiCad、ESP32-S3 スタンドアロン機）: 今の設計は `devices/KiCad/toytalker_mini_v0.3/`（[部品表](devices/KiCad/toytalker_mini_v0.3/PARTS_LIST.md) が値とネットの正、[ピン割当](devices/KiCad/toytalker_mini_v0.3/PINMAP.md) が GPIO の正）。**次の版 v0.4（ESP32-S3-WROOM-1-N16R8、未発注）は `devices/KiCad/toytalker_v0.4/`**（[部品表](devices/KiCad/toytalker_v0.4/PARTS_LIST.md)・[ピン割当](devices/KiCad/toytalker_v0.4/PINMAP.md)。状態と残りは [マイコン](docs/mcu.md) の「v0.4 の状態」）。配置の地図と部品選定の経緯は v0.2 フォルダ（LAYOUT_PLAN.md・PARTS_AND_POWER.md）、フットプリントの作り方・確かめ方（kicad-cli）・発注前チェック・JLCPCB の注文条件は [マイコン](docs/mcu.md) の「基板設計の覚え書き」。配布した基板の版はフォルダごと残す（v0.1・v0.2）
-- 外装（Fusion、ペンダント型）: [外装 README](devices/enclosure/toytalker_mini/README.md)（状態・Fusion 側の所在・Claude Code から Fusion を操作する手順）。正本は Fusion のクラウドで、書き出した .f3d / .step をここに置く。売る数だけ作る方法（3D プリント → アルミの型と手動の射出成形 → 工場）の決定と道筋は [外装の作り方](docs/enclosure-production.md)
+- 外装（ペンダント型。形は build123d の Python スクリプトで作る。v0.6.6 までは Fusion）: [外装 README](devices/enclosure/toytalker_mini/README.md)（状態・形の作り方・印刷・Fusion 側の所在）。正本はスクリプト（`build_v06_6_b123d.py`）で、書き出した .step と印刷ファイルをここに置く。売る数だけ作る方法（3D プリント → アルミの型と手動の射出成形 → 工場）の決定と道筋は [外装の作り方](docs/enclosure-production.md)
 - ZakiCorp TTS（クローンボイス）: [ZakiCorp TTS](docs/zakicorp-tts.md)（状態・所在）、[起動・復旧](docs/tts-boot-recovery.md)（手順）、[バッチエンジン](docs/qwen3-tts-batch-engine-2026-09-12.md)（設計・計測）
 - 利用者認証（Cognito + Google / Apple。ロードマップ4）: [利用者認証](docs/auth.md)（状態・仕組み・各社側の設定・確認の仕方）
 - 原価・課金・前払いポイント制（Stripe・購入ページ `web/site/buy/`）: [原価と課金の考え方](docs/pricing-and-cost-model.md)（段階3の設計は 11.10、本体の原価の目安は 12）
@@ -35,7 +35,7 @@ Claude CodeとCodexで共有するシステム概要・開発ルール。Codex�
 - **相槌(backchannel)**: メインLLMの処理中に「そうだね〜」等の短い応答を先に返す。デフォルトON。
 - **App / ESP32は対称構成**: 各々にメインLambda+相槌Lambdaがあり、出力形式だけ異なる（App=base64, ESP32=PCM）。
 - **LLM**は DynamoDB `toytalker-llms` で切替（キャラクターの `llm_id`、無ければ `is_default` の行）。コードに書くモデル名は `backend/shared/llm.mjs` の2行だけ（相槌用と、テーブルが読めないときの予備）。モデルの終了通知が来たら見るのはこの2か所。
-- **TTSプロバイダー**は DynamoDB `toytalker-voices` で切替: OpenAI / Google / Gemini / ElevenLabs / Cartesia / FishAudio / Sakura(ずんだもん) / ZakiCorp(自前クローンボイス, β版。ローカルPCのQwen3-TTSを `https://tts.zakicorp.com` で公開)。
+- **TTSプロバイダー**は DynamoDB `toytalker-voices` で切替: OpenAI / Google / Gemini / ElevenLabs / Cartesia / FishAudio / Sakura(ずんだもん) / ZakiCorp(自前クローンボイス, β版。ローカルPCのQwen3-TTSと VoxCPM2 を `https://tts.zakicorp.com` で公開。VoxCPM2 は `/vox/` 以下)。
 - **インフラ**: RnDアカウントのToyTalker資源はCDK（`infra/`）のスタック `ToyTalker-rnd` の管理下。APIキー類の正本はSSM `/toytalker/<key>` で、Lambdaが実行時に読む（環境変数に鍵は無い）。テーブル名はCDKが配る `TABLE_SUFFIX` から `backend/shared/tables.mjs` で組む。
 - **Lambdaログ**: 会話経路の各Lambdaが1リクエスト1行のJSONを出す（`backend/shared/trace.mjs`）。**会話の文章（発話・返答・検索語・相槌）はログに書かない**（正本は `chat-logs`）。新しいログを足すときも文章を入れない。項目と見方は [infra/README](infra/README.md) の「Lambdaログの見方」。
 - デバイス世代: v1 Raspberry Pi（廃止）、v2 スマホアプリ経由（現行）、v3 ESP32-S3スタンドアロン（現行、アプリ不要で直接AWS通信）。

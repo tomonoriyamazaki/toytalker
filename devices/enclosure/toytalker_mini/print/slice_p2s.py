@@ -5,8 +5,10 @@
     python slice_p2s.py v0.7 --filament "Bambu PLA Matte @BBL P2S" --infill 20%
     python slice_p2s.py v0.6.3_sw02 v0.6.3_sw02_thin --name v0.6.3_sw02_both   （複数の版を 1 枚のプレートに並べる）
 
-入力:  toytalker_mini_<版>_box.stl / _lid.stl（Fusion の exportManager でボディごとに書き出したもの。単位 mm、
-       モデル座標のまま = 箱は開口が上、蓋は上面が上）
+    python slice_p2s.py v0.6.6_sw02 --src ../build_out   （build123d の出力フォルダから読み、同じ所へ書く）
+
+入力:  toytalker_mini_<版>_box.stl / _lid.stl（build123d のスクリプトか、Fusion の exportManager でボディごとに
+       書き出したもの。単位 mm、モデル座標のまま = 箱は開口が上、蓋は上面が上）
 出力:  toytalker_mini_<版>_plate.3mf（Bambu Studio で開いてそのまま「造形開始」できる）と、
        確認用の plate_1_0.png（等角の見た目）
 
@@ -105,9 +107,10 @@ def main() -> int:
     ap.add_argument("--knob-only", type=int, metavar="N", help="つまみ（_knob.stl）だけを版ごとに N 個並べる（小さくて剥がれやすいので予備を刷る）")
     ap.add_argument("--brim", type=float, metavar="MM", help="外周にブリム（1 層のつば）を付ける幅。つまみだけ刷るときは 5 くらい")
     ap.add_argument("--infill", default="15%", help="sparse_infill_density")
+    ap.add_argument("--src", metavar="DIR", help="STL を読み、プレートを書くフォルダ（省くとこのフォルダ。build123d の試し出力なら ../build_out）")
     a = ap.parse_args()
 
-    here = os.path.dirname(os.path.abspath(__file__))
+    here = os.path.abspath(a.src) if a.src else os.path.dirname(os.path.abspath(__file__))
     base = f"toytalker_mini_{a.name or '+'.join(a.version)}"
     parts = [(v, os.path.join(here, f"toytalker_mini_{v}_box.stl"), os.path.join(here, f"toytalker_mini_{v}_lid.stl")) for v in a.version]
     for _, box, lid in parts:
