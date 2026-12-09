@@ -5,6 +5,8 @@
     python slice_p2s.py v0.7 --filament "Bambu PLA Matte @BBL P2S" --infill 20%
     python slice_p2s.py v0.6.3_sw02 v0.6.3_sw02_thin --name v0.6.3_sw02_both   （複数の版を 1 枚のプレートに並べる）
 
+    python slice_p2s.py v0.6.7_sw02 v0.6.7_sw02_thin --name v0.6.7_sw02_boxes --only box   （箱だけ。蓋だけは --only lid）
+
     python slice_p2s.py v0.6.6_sw02 --src ../build_out   （build123d の出力フォルダから読み、同じ所へ書く）
 
 入力:  toytalker_mini_<版>_box.stl / _lid.stl（build123d のスクリプトか、Fusion の exportManager でボディごとに
@@ -104,6 +106,7 @@ def main() -> int:
     ap.add_argument("--process", default="0.20mm Standard @BBL P2S")
     ap.add_argument("--filament", default="Bambu PLA Basic @BBL P2S")
     ap.add_argument("--skip-lid", action="store_true", help="蓋を並べない（蓋が前の版と同じで刷り直さないとき）")
+    ap.add_argument("--only", choices=("box", "lid"), help="箱だけ、または蓋だけを並べる（つまみも並べない。型をまたいで箱の板・蓋の板に分けて刷るとき）")
     ap.add_argument("--knob-only", type=int, metavar="N", help="つまみ（_knob.stl）だけを版ごとに N 個並べる（小さくて剥がれやすいので予備を刷る）")
     ap.add_argument("--brim", type=float, metavar="MM", help="外周にブリム（1 層のつば）を付ける幅。つまみだけ刷るときは 5 くらい")
     ap.add_argument("--infill", default="15%", help="sparse_infill_density")
@@ -150,16 +153,16 @@ def main() -> int:
     models = []
     for v, box, lid in parts:
         tag = v.replace(".", "_")
-        if not a.knob_only:
+        if not a.knob_only and a.only != "lid":
             box_copy = os.path.join(work, f"box_{tag}.stl")
             shutil.copy(box, box_copy)
             models.append(box_copy)
-        if not a.skip_lid and not a.knob_only:
+        if not a.skip_lid and not a.knob_only and a.only != "box":
             lid_flipped = os.path.join(work, f"lid_{tag}.stl")
             flip_lid(lid, lid_flipped)
             models.append(lid_flipped)
         knob = os.path.join(here, f"toytalker_mini_{v}_knob.stl")
-        if os.path.exists(knob):
+        if os.path.exists(knob) and not a.only:
             knob_flat = os.path.join(work, f"knob_{tag}.stl")
             flip_lid(knob, knob_flat, quarter=True)
             models.append(knob_flat)
