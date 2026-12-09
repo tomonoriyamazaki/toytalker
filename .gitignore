@@ -23,6 +23,8 @@ bundle.js
 .claude/worktrees/
 .local/
 tools/tts-service/__pycache__/
+__pycache__/
+*.pyc
 
 # KiCad temporary files
 *_autosave-*
